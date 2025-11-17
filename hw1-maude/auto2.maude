@@ -1,0 +1,248 @@
+------------------------------------------------------------------------
+--- AUTOCARS: a minimal algebraic/object-based model for autonomous cars
+--- Discrete time. One step == one unit of time.
+--- Focus: sensors-as-abstractions, simple control logic, simple actuation,
+---        and very lightweight V2V interaction.
+------------------------------------------------------------------------
+
+mod AUTOCARS-TYPES is
+  protecting NAT .
+  protecting BOOL .
+
+  --- lanes and positions are Nats; positions grow in the direction of travel
+
+  sort Lane .
+  subsort Nat < Lane .
+
+  --- simple signal/light colors
+  sort Color .
+  ops green yellow red : -> Color [ctor] .
+
+  --- high-level actions decided by control logic
+  sort Action .
+  ops keep accel slow stop turnL turnR : -> Action [ctor] .
+
+  --- a tiny result lattice to express what a sensor “perceives”
+  sort Flag .
+  ops yes no : -> Flag [ctor] .
+
+  --- helpers
+  op min : Nat Nat -> Nat .
+  eq min(N1, N2) = if N1 <= N2 then N1 else N2 fi .
+
+  --- safe arithmetic: Nat minus with floor at 0
+  op minus0 : Nat Nat -> Nat .
+  eq minus0(N1, N2) = if N1 >= N2 then N1 - N2 else 0 fi .
+endm
+
+
+------------------------------------------------------------------------
+--- System configuration
+--- Objects:
+---   < C : Car      | pos, speed, lane, max, safe, accel, decel >
+---   < O : Obstacle | pos, lane >
+---   < P : Ped      | pos, lane >
+---   < T : TLight   | pos, lane, color, gDur, yDur, rDur, tLeft >
+---   < N : Net      | >             (dummy placeholder for possible extension)
+---
+--- Messages:
+---   step                 one global time tick
+---   beacon(C,pos,speed,lane)    car C announces its state (V2V)
+------------------------------------------------------------------------
+
+mod AUTOCARS is
+  protecting AUTOCARS-TYPES .
+  protecting CONFIGURATION .
+
+  ops Car Obstacle Ped TLight Net : -> Cid [ctor] .  --- class names (for clarity)
+
+  --- Car object. All kinematics are discrete and very simple.
+  class Car | pos : Nat, speed : Nat, lane : Lane,
+              max : Nat, safe : Nat, accel : Nat, decel : Nat .
+
+  class Obstacle | pos : Nat, lane : Lane .
+  class Ped      | pos : Nat, lane : Lane .
+  class TLight   | pos : Nat, lane : Lane,
+                   color : Color,
+                   gDur : Nat, yDur : Nat, rDur : Nat,  --- phase lengths
+                   tLeft : Nat .                        --- time left in current phase
+
+  class Net | .  --- reserved for protocol variants
+
+  --- Messages
+  msg step : -> Msg .
+  msg beacon : Oid Nat Nat Lane -> Msg .
+
+  --- A tiny sensor abstraction encoded by conditions in rules:
+  --- “inSameLane” and “aheadWithin”
+  op inSameLane : Lane Lane -> Bool .
+  eq inSameLane(L1, L2) = (L1 == L2) .
+
+  op aheadWithin : Nat Nat Nat -> Bool .   --- aheadWithin(myPos, otherPos, gap)
+  eq aheadWithin(ME, OTHER, GAP) = (OTHER >= ME) and (OTHER - ME <= GAP) .
+
+  --- Light phase evolution
+  var C : Oid .  var L : Lane .  var P POS PO Q : Nat .
+  var SPD SPD2 MAX SAFE ACC DEC : Nat .
+  var CL : Color .  var GD YD RD TL : Nat .
+
+  --- 1) Traffic light ticking: countdown tLeft; when 0, rotate phase and reload tLeft.
+  rl [light-tick-green] :
+    step < C : TLight | color: green, tLeft: s(TL), gDur: GD, yDur: YD, rDur: RD, lane: L, pos: P >
+ =>
+    step < C : TLight | color: green, tLeft: TL, gDur: GD, yDur: YD, rDur: RD, lane: L, pos: P > .
+
+  rl [light-switch-green->yellow] :
+    step < C : TLight | color: green, tLeft: 0, gDur: GD, yDur: YD, rDur: RD, lane: L, pos: P >
+ =>
+    step < C : TLight | color: yellow, tLeft: YD, gDur: GD, yDur: YD, rDur: RD, lane: L, pos: P > .
+
+  rl [light-tick-yellow] :
+    step < C : TLight | color: yellow, tLeft: s(TL), gDur: GD, yDur: YD, rDur: RD, lane: L, pos: P >
+ =>
+    step < C : TLight | color: yellow, tLeft: TL, gDur: GD, yDur: YD, rDur: RD, lane: L, pos: P > .
+
+  rl [light-switch-yellow->red] :
+    step < C : TLight | color: yellow, tLeft: 0, gDur: GD, yDur: YD, rDur: RD, lane: L, pos: P >
+ =>
+    step < C : TLight | color: red, tLeft: RD, gDur: GD, yDur: YD, rDur: RD, lane: L, pos: P > .
+
+  rl [light-tick-red] :
+    step < C : TLight | color: red, tLeft: s(TL), gDur: GD, yDur: YD, rDur: RD, lane: L, pos: P >
+ =>
+    step < C : TLight | color: red, tLeft: TL, gDur: GD, yDur: YD, rDur: RD, lane: L, pos: P > .
+
+  rl [light-switch-red->green] :
+    step < C : TLight | color: red, tLeft: 0, gDur: GD, yDur: YD, rDur: RD, lane: L, pos: P >
+ =>
+    step < C : TLight | color: green, tLeft: GD, gDur: GD, yDur: YD, rDur: RD, lane: L, pos: P > .
+
+
+  --- 2) V2V beacons: each step a car announces its state.
+  rl [car-beacon] :
+    step < C : Car | pos: P, speed: SPD, lane: L, max: MAX, safe: SAFE, accel: ACC, decel: DEC >
+ =>
+    step beacon(C, P, SPD, L)
+         < C : Car | pos: P, speed: SPD, lane: L, max: MAX, safe: SAFE, accel: ACC, decel: DEC > .
+
+  --- Optional delivery into environment (no state kept; this rule just consumes beacons).
+  rl [consume-beacon] :
+    beacon(C, P, SPD, L)
+ =>  none .
+
+
+  --- 3) Control + actuation in one micro-step per car with safety priorities:
+  --- Priority order encoded by conditions: RED LIGHT / PEDESTRIAN / OBSTACLE / CAR AHEAD / FREE
+
+  --- 3a) Stop for red light within safe distance (same lane, aheadWithin).
+  crl [ctrl-redlight-stop] :
+    step
+    < C : Car    | pos: P, speed: SPD, lane: L, max: MAX, safe: SAFE, accel: ACC, decel: DEC >
+    < TL : TLight| pos: PO, lane: L, color: red, tLeft: TL >
+  =>
+    step
+    < C : Car    | pos: P, speed: 0,   lane: L, max: MAX, safe: SAFE, accel: ACC, decel: DEC >
+    < TL : TLight| pos: PO, lane: L, color: red, tLeft: TL >
+  if aheadWithin(P, PO, SAFE) .
+
+  --- 3b) Stop for pedestrian within safe distance.
+  crl [ctrl-ped-stop] :
+    step
+    < C : Car | pos: P, speed: SPD, lane: L, max: MAX, safe: SAFE, accel: ACC, decel: DEC >
+    < Q : Ped | pos: PO, lane: L >
+  =>
+    step
+    < C : Car | pos: P, speed: 0, lane: L, max: MAX, safe: SAFE, accel: ACC, decel: DEC >
+    < Q : Ped | pos: PO, lane: L >
+  if aheadWithin(P, PO, SAFE) .
+
+  --- 3c) Stop for static obstacle within safe distance.
+  crl [ctrl-obstacle-stop] :
+    step
+    < C : Car | pos: P, speed: SPD, lane: L, max: MAX, safe: SAFE, accel: ACC, decel: DEC >
+    < Q : Obstacle | pos: PO, lane: L >
+  =>
+    step
+    < C : Car | pos: P, speed: 0, lane: L, max: MAX, safe: SAFE, accel: ACC, decel: DEC >
+    < Q : Obstacle | pos: PO, lane: L >
+  if aheadWithin(P, PO, SAFE) .
+
+  --- 3d) Match speed of a slower car ahead within safe distance.
+  crl [ctrl-follow] :
+    step
+    < C  : Car | pos: P,  speed: SPD,  lane: L, max: MAX, safe: SAFE, accel: ACC, decel: DEC >
+    < C2 : Car | pos: PO, speed: SPD2, lane: L, max: MAX, safe: SAFE, accel: ACC, decel: DEC >
+  =>
+    step
+    < C  : Car | pos: P,  speed: SPD2, lane: L, max: MAX, safe: SAFE, accel: ACC, decel: DEC >
+    < C2 : Car | pos: PO, speed: SPD2, lane: L, max: MAX, safe: SAFE, accel: ACC, decel: DEC >
+  if (PO > P) and aheadWithin(P, PO, SAFE) and (SPD2 <= SPD) .
+
+  --- 3e) Otherwise accelerate up to max.
+  rl [ctrl-accelerate] :
+    step
+    < C : Car | pos: P, speed: SPD, lane: L, max: MAX, safe: SAFE, accel: ACC, decel: DEC >
+ =>
+    step
+    < C : Car | pos: P, speed: min(MAX, SPD + ACC), lane: L, max: MAX, safe: SAFE, accel: ACC, decel: DEC > .
+
+  --- 4) Kinematics: move car by its speed after control rules had a chance to fire.
+  rl [move] :
+    step
+    < C : Car | pos: P, speed: SPD, lane: L, max: MAX, safe: SAFE, accel: ACC, decel: DEC >
+ =>
+    < C : Car | pos: P + SPD, speed: SPD, lane: L, max: MAX, safe: SAFE, accel: ACC, decel: DEC > .
+
+endm
+
+
+------------------------------------------------------------------------
+--- Example initial configurations and runnable scenarios
+------------------------------------------------------------------------
+
+mod AUTOCARS-SCENARIOS is
+  protecting AUTOCARS .
+
+  --- constants for readability
+  op ACC1 DEC1 SAFE5 MAX10 : -> Nat .
+  eq ACC1 = 1 .  eq DEC1 = 2 .  eq SAFE5 = 5 .  eq MAX10 = 10 .
+
+  --- Scenario 1: Single car approaches a red light.
+  op SCN-REDLIGHT : -> Configuration .
+  eq SCN-REDLIGHT =
+    step
+    < c1 : Car    | pos: 0,  speed: 3, lane: 1, max: MAX10, safe: SAFE5, accel: ACC1, decel: DEC1 >
+    < tl : TLight | pos: 12, lane: 1, color: red, gDur: 6, yDur: 2, rDur: 6, tLeft: 4 > .
+
+  --- Scenario 2: Two cars in same lane, rear car faster; should follow without collision.
+  op SCN-FOLLOW : -> Configuration .
+  eq SCN-FOLLOW =
+    step
+    < a : Car | pos: 0,  speed: 4, lane: 1, max: MAX10, safe: SAFE5, accel: ACC1, decel: DEC1 >
+    < b : Car | pos: 6,  speed: 2, lane: 1, max: MAX10, safe: SAFE5, accel: ACC1, decel: DEC1 > .
+
+  --- Scenario 3: Pedestrian ahead triggers stop.
+  op SCN-PED : -> Configuration .
+  eq SCN-PED =
+    step
+    < c1 : Car | pos: 0,  speed: 3, lane: 2, max: MAX10, safe: SAFE5, accel: ACC1, decel: DEC1 >
+    < p1 : Ped | pos: 7,  lane: 2 > .
+
+  --- Scenario 4: Static obstacle forces stop; then accelerate after clearing.
+  op SCN-OBSTACLE : -> Configuration .
+  eq SCN-OBSTACLE =
+    step
+    < c1 : Car | pos: 0,  speed: 5, lane: 1, max: MAX10, safe: SAFE5, accel: ACC1, decel: DEC1 >
+    < o1 : Obstacle | pos: 8, lane: 1 > .
+
+  --- Scenario 5: Two cars in different lanes with a red light further ahead.
+  --- Both should stop at red, then proceed when it turns green.
+  op SCN-2CARS-RED : -> Configuration .
+  eq SCN-2CARS-RED =
+    step
+    < a : Car    | pos: 2,  speed: 3, lane: 1, max: MAX10, safe: SAFE5, accel: ACC1, decel: DEC1 >
+    < b : Car    | pos: 0,  speed: 4, lane: 2, max: MAX10, safe: SAFE5, accel: ACC1, decel: DEC1 >
+    < tl : TLight| pos: 15, lane: 1, color: red, gDur: 6, yDur: 2, rDur: 6, tLeft: 2 >
+    < tl2: TLight| pos: 18, lane: 2, color: red, gDur: 6, yDur: 2, rDur: 6, tLeft: 3 > .
+
+endm

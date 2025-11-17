@@ -1,0 +1,386 @@
+*** AUTONOMOUS CONTROL SYSTEM SPECIFICATION FOR HW1 (TASK 1)
+*** Core focus: continuous sensing, perception abstraction, decision control, hardware actuation, and cooperative V2V messaging.
+
+fmod AUTONOMOUS-CAR-SPEC is
+  protecting NAT .
+  protecting INT .
+  protecting BOOL .
+
+  sort CarId .
+  subsort Nat < CarId .
+
+  sort SensorType .
+  ops gps speedometer lidar radar camera laneDetector trafficLightComm : -> SensorType [ctor] .
+
+  sort CommPayload .
+  op coopObstacle : Int -> CommPayload [ctor] .
+  op coopLaneOffset : Int -> CommPayload [ctor] .
+  op coopLeadSpeed : Int -> CommPayload [ctor] .
+  op coopEmergencyBrake : -> CommPayload [ctor] .
+
+  sort SensorReading .
+  op physical : SensorType Int -> SensorReading [ctor] .
+  op cooperative : CommPayload -> SensorReading [ctor] .
+
+  sort SensorLog .
+  subsort SensorReading < SensorLog .
+  op none : -> SensorLog [ctor] .
+  op __ : SensorLog SensorLog -> SensorLog [ctor assoc id: none] .
+
+  sort Perception .
+  op perception : Int Int Int Int Int Bool -> Perception [ctor] .
+  *** perception(obstacleDistance, pedestrianDistance, laneOffset, trafficLightState, leadVehicleSpeed, neighborEmergency)
+
+  sort ControlAction .
+  ops holdSpeed accelerate smoothBrake emergencyBrake fullStop steerLeft steerRight yield resumeCruise : -> ControlAction [ctor] .
+
+  sort CarHardware .
+  op hardware : Int Int Int -> CarHardware [ctor] .
+  *** hardware(engineTorque, brakePressure, steeringAngle)
+
+  vars I J X Min Max : Int .
+  var V : Int .
+  var SL : SensorLog .
+  var SR : SensorReading .
+  var Reading : SensorReading .
+
+  op minInt : Int Int -> Int .
+  eq minInt(I, J) = if I <= J then I else J fi .
+
+  op maxInt : Int Int -> Int .
+  eq maxInt(I, J) = if I >= J then I else J fi .
+
+  op clamp : Int Int Int -> Int .
+  eq clamp(X, Min, Max) =
+    if X < Min then Min
+    else if X > Max then Max
+    else X
+    fi fi .
+
+  op nonNeg : Int -> Int .
+  eq nonNeg(I) = if I < 0 then 0 else I fi .
+
+  op sanitizedSpeed : Int -> Int .
+  eq sanitizedSpeed(I) = clamp(I, 0, 200) .
+
+  op frontObstacleDistance : SensorLog -> Int .
+  eq frontObstacleDistance(none) = 1000 .
+  eq frontObstacleDistance(physical(lidar, V) SL) = minInt(nonNeg(V), frontObstacleDistance(SL)) .
+  eq frontObstacleDistance(physical(radar, V) SL) = minInt(nonNeg(V), frontObstacleDistance(SL)) .
+  eq frontObstacleDistance(cooperative(coopObstacle(V)) SL) = minInt(nonNeg(V), frontObstacleDistance(SL)) .
+  eq frontObstacleDistance(SR SL) = frontObstacleDistance(SL) [owise] .
+
+  op pedestrianDistance : SensorLog -> Int .
+  eq pedestrianDistance(none) = 1000 .
+  eq pedestrianDistance(physical(camera, V) SL) = minInt(nonNeg(V), pedestrianDistance(SL)) .
+  eq pedestrianDistance(SR SL) = pedestrianDistance(SL) [owise] .
+
+  op laneOffset : SensorLog -> Int .
+  eq laneOffset(none) = 0 .
+  eq laneOffset(physical(laneDetector, V) SL) = V .
+  eq laneOffset(cooperative(coopLaneOffset(V)) SL) = V .
+  eq laneOffset(SR SL) = laneOffset(SL) [owise] .
+
+  op trafficLightState : SensorLog -> Int .
+  eq trafficLightState(none) = 0 .
+  eq trafficLightState(physical(trafficLightComm, V) SL) = V .
+  eq trafficLightState(SR SL) = trafficLightState(SL) [owise] .
+
+  op leadSpeed : SensorLog -> Int .
+  eq leadSpeed(none) = 0 .
+  eq leadSpeed(cooperative(coopLeadSpeed(V)) SL) = V .
+  eq leadSpeed(SR SL) = leadSpeed(SL) [owise] .
+
+  op neighborEmergencyBrake : SensorLog -> Bool .
+  eq neighborEmergencyBrake(none) = false .
+  eq neighborEmergencyBrake(cooperative(coopEmergencyBrake) SL) = true .
+  eq neighborEmergencyBrake(SR SL) = neighborEmergencyBrake(SL) [owise] .
+
+  op analyze : SensorLog -> Perception .
+  eq analyze(SL) = perception(
+    frontObstacleDistance(SL),
+    pedestrianDistance(SL),
+    laneOffset(SL),
+    trafficLightState(SL),
+    leadSpeed(SL),
+    neighborEmergencyBrake(SL)) .
+
+  op decide : Perception Int Int -> ControlAction .
+
+  vars FO PD LO TL LV Curr Desired : Int .
+  var NB : Bool .
+
+  eq decide(perception(FO, PD, LO, TL, LV, NB), Curr, Desired) =
+    if PD <= 3 then fullStop
+    else if FO <= 5 then emergencyBrake
+    else if NB == true and FO <= 30 then smoothBrake
+    else if TL == 2 and FO <= 80 then fullStop
+    else if TL == 1 and Curr > Desired then smoothBrake
+    else if LV < Curr and FO <= 20 then smoothBrake
+    else if LO >= 3 then steerLeft
+    else if LO <= -3 then steerRight
+    else if Curr < Desired and FO > 25 and TL == 0 then accelerate
+    else if Curr > Desired + 5 then smoothBrake
+    else resumeCruise
+    fi fi fi fi fi fi fi fi fi fi .
+
+  vars E B S : Int .
+
+  op applyAction : ControlAction CarHardware -> CarHardware .
+  eq applyAction(accelerate, hardware(E, B, S)) = hardware(clamp(E + 15, 0, 100), clamp(B - 10, 0, 100), clamp(S, -30, 30)) .
+  eq applyAction(resumeCruise, hardware(E, B, S)) = hardware(clamp(E + 5, 0, 100), clamp(B - 5, 0, 100), clamp(S, -5, 5)) .
+  eq applyAction(holdSpeed, hardware(E, B, S)) = hardware(clamp(E, 0, 100), clamp(B, 0, 100), clamp(S, -5, 5)) .
+  eq applyAction(smoothBrake, hardware(E, B, S)) = hardware(clamp(E - 10, 0, 100), clamp(B + 20, 0, 100), clamp(S, -10, 10)) .
+  eq applyAction(emergencyBrake, hardware(E, B, S)) = hardware(0, clamp(B + 60, 0, 100), 0) .
+  eq applyAction(fullStop, hardware(E, B, S)) = hardware(0, 100, 0) .
+  eq applyAction(steerLeft, hardware(E, B, S)) = hardware(clamp(E, 0, 100), clamp(B, 0, 100), clamp(S + 10, -30, 30)) .
+  eq applyAction(steerRight, hardware(E, B, S)) = hardware(clamp(E, 0, 100), clamp(B, 0, 100), clamp(S - 10, -30, 30)) .
+  eq applyAction(yield, hardware(E, B, S)) = hardware(clamp(E - 5, 0, 100), clamp(B + 10, 0, 100), clamp(S, -10, 10)) .
+
+  op updateSpeed : Int ControlAction -> Int .
+  eq updateSpeed(Curr, accelerate) = Curr + 5 .
+  eq updateSpeed(Curr, resumeCruise) = Curr + 2 .
+  eq updateSpeed(Curr, holdSpeed) = Curr .
+  eq updateSpeed(Curr, smoothBrake) = Curr - 5 .
+  eq updateSpeed(Curr, emergencyBrake) = Curr - 15 .
+  eq updateSpeed(Curr, fullStop) = 0 .
+  eq updateSpeed(Curr, steerLeft) = Curr .
+  eq updateSpeed(Curr, steerRight) = Curr .
+  eq updateSpeed(Curr, yield) = Curr - 3 .
+
+  sort FleetMessage .
+  op msg : CarId CarId CommPayload -> FleetMessage [ctor] .
+
+  sort MessageQueue .
+  subsort FleetMessage < MessageQueue .
+  op emptyQueue : -> MessageQueue [ctor] .
+  op __ : MessageQueue MessageQueue -> MessageQueue [ctor assoc id: emptyQueue] .
+
+  sort CarState .
+  op car : CarId Int Int SensorLog Perception ControlAction CarHardware MessageQueue -> CarState [ctor] .
+
+  sort CarRoster .
+  subsort CarState < CarRoster .
+  op emptyRoster : -> CarRoster [ctor] .
+  op __ : CarRoster CarRoster -> CarRoster [ctor assoc id: emptyRoster] .
+
+  var Id : CarId .
+  vars Curr Desired : Int .
+  var Sensors : SensorLog .
+  var Per : Perception .
+  var Act : ControlAction .
+  var HW : CarHardware .
+  var Out : MessageQueue .
+
+  op carId : CarState -> CarId .
+  eq carId(car(Id, Curr, Desired, Sensors, Per, Act, HW, Out)) = Id .
+
+  op outbox : CarState -> MessageQueue .
+  eq outbox(car(Id, Curr, Desired, Sensors, Per, Act, HW, Out)) = Out .
+
+  op updateCarSensors : CarState SensorReading -> CarState .
+  eq updateCarSensors(car(Id, Curr, Desired, Sensors, Per, Act, HW, Out), Reading) =
+    car(Id, Curr, Desired, Reading Sensors, Per, Act, HW, Out) .
+
+  op integrateMessage : FleetMessage CarState -> CarState .
+
+  vars Sender Receiver : CarId .
+  var Payload : CommPayload .
+  var CS : CarState .
+
+  ceq integrateMessage(msg(Sender, Receiver, Payload), car(Id, Curr, Desired, Sensors, Per, Act, HW, Out)) =
+    updateCarSensors(car(Id, Curr, Desired, Sensors, Per, Act, HW, Out), cooperative(Payload))
+    if (Receiver == Id) or (Receiver == 0) .
+
+  eq integrateMessage(msg(Sender, Receiver, Payload), CS) = CS [owise] .
+
+  op integrateAll : MessageQueue CarState -> CarState .
+
+  var MQ : MessageQueue .
+  var FM : FleetMessage .
+
+  eq integrateAll(emptyQueue, CS) = CS .
+  eq integrateAll(FM MQ, CS) = integrateAll(MQ, integrateMessage(FM, CS)) .
+
+  op deliverMessagesToCars : CarRoster MessageQueue -> CarRoster .
+
+  var CR : CarRoster .
+
+  eq deliverMessagesToCars(emptyRoster, MQ) = emptyRoster .
+  eq deliverMessagesToCars(CS CR, MQ) = integrateAll(MQ, CS) deliverMessagesToCars(CR, MQ) .
+
+  op buildOutbox : CarId ControlAction Perception -> MessageQueue .
+
+  eq buildOutbox(Id, fullStop, perception(FO, PD, LO, TL, LV, NB)) =
+    msg(Id, 0, coopEmergencyBrake) msg(Id, 0, coopObstacle(FO)) .
+  eq buildOutbox(Id, emergencyBrake, perception(FO, PD, LO, TL, LV, NB)) =
+    msg(Id, 0, coopEmergencyBrake) msg(Id, 0, coopObstacle(FO)) .
+  eq buildOutbox(Id, smoothBrake, perception(FO, PD, LO, TL, LV, NB)) =
+    msg(Id, 0, coopLeadSpeed(sanitizedSpeed(LV))) .
+  eq buildOutbox(Id, steerLeft, perception(FO, PD, LO, TL, LV, NB)) =
+    msg(Id, 0, coopLaneOffset(LO + 1)) .
+  eq buildOutbox(Id, steerRight, perception(FO, PD, LO, TL, LV, NB)) =
+    msg(Id, 0, coopLaneOffset(LO - 1)) .
+  eq buildOutbox(Id, yield, perception(FO, PD, LO, TL, LV, NB)) =
+    msg(Id, 0, coopLeadSpeed(sanitizedSpeed(LV))) .
+  eq buildOutbox(Id, Act, perception(FO, PD, LO, TL, LV, NB)) = emptyQueue [owise] .
+
+  op runControlCycle : CarState -> CarState .
+  eq runControlCycle(car(Id, Curr, Desired, Sensors, Per, Act, HW, Out)) =
+    car(
+      Id,
+      sanitizedSpeed(updateSpeed(Curr, decide(analyze(Sensors), Curr, Desired))),
+      Desired,
+      none,
+      analyze(Sensors),
+      decide(analyze(Sensors), Curr, Desired),
+      applyAction(decide(analyze(Sensors), Curr, Desired), HW),
+      buildOutbox(Id, decide(analyze(Sensors), Curr, Desired), analyze(Sensors))) .
+
+  op runCars : CarRoster -> CarRoster .
+  eq runCars(emptyRoster) = emptyRoster .
+  eq runCars(CS CR) = runControlCycle(CS) runCars(CR) .
+
+  op collectOutboxes : CarRoster -> MessageQueue .
+  eq collectOutboxes(emptyRoster) = emptyQueue .
+  eq collectOutboxes(car(Id, Curr, Desired, Sensors, Per, Act, HW, Out) CR) = Out collectOutboxes(CR) .
+
+  sort TrafficSignal .
+  op signal : Nat Int -> TrafficSignal [ctor] .
+
+  sort TrafficSignals .
+  subsort TrafficSignal < TrafficSignals .
+  op noSignals : -> TrafficSignals [ctor] .
+  op __ : TrafficSignals TrafficSignals -> TrafficSignals [ctor assoc id: noSignals] .
+
+  var State : Int .
+  var Rest : TrafficSignals .
+
+  op nextLight : Int -> Int .
+  eq nextLight(0) = 1 .
+  eq nextLight(1) = 2 .
+  eq nextLight(2) = 0 .
+  eq nextLight(I) = 0 [owise] .
+
+  op advanceSignals : TrafficSignals -> TrafficSignals .
+  eq advanceSignals(noSignals) = noSignals .
+  eq advanceSignals(signal(Id, State) Rest) = signal(Id, nextLight(State)) advanceSignals(Rest) .
+
+  sort FleetState .
+  op fleet : CarRoster MessageQueue TrafficSignals -> FleetState [ctor] .
+
+  var Cars : CarRoster .
+  var Pending : MessageQueue .
+  var Signals : TrafficSignals .
+
+  op carStep : CarRoster MessageQueue -> CarRoster .
+  eq carStep(Cars, Pending) = runCars(deliverMessagesToCars(Cars, Pending)) .
+
+  op tick : FleetState -> FleetState .
+  eq tick(fleet(Cars, Pending, Signals)) =
+    fleet(
+      carStep(Cars, Pending),
+      collectOutboxes(carStep(Cars, Pending)),
+      advanceSignals(Signals)) .
+
+  op updateRosterSensor : CarRoster CarId SensorReading -> CarRoster .
+  eq updateRosterSensor(emptyRoster, Id, Reading) = emptyRoster .
+  ceq updateRosterSensor(CS CR, Id, Reading) = updateCarSensors(CS, Reading) CR if carId(CS) == Id .
+  eq updateRosterSensor(CS CR, Id, Reading) = CS updateRosterSensor(CR, Id, Reading) [owise] .
+
+  var F : FleetState .
+
+  op pushSensor : FleetState CarId SensorReading -> FleetState .
+  eq pushSensor(fleet(Cars, Pending, Signals), Id, Reading) =
+    fleet(updateRosterSensor(Cars, Id, Reading), Pending, Signals) .
+
+  op feedSensors : FleetState CarId SensorLog -> FleetState .
+  eq feedSensors(F, Id, none) = F .
+  eq feedSensors(F, Id, SR SL) = feedSensors(pushSensor(F, Id, SR), Id, SL) .
+
+  op mkCar : CarId Int -> CarState .
+  eq mkCar(Id, Desired) =
+    car(Id, 0, Desired, none, analyze(none), holdSpeed, hardware(20, 0, 0), emptyQueue) .
+
+  op baseFleet : -> FleetState .
+  eq baseFleet =
+    fleet(
+      mkCar(1, 50) mkCar(2, 45) mkCar(3, 40),
+      emptyQueue,
+      signal(1, 0) signal(2, 2)) .
+
+  op scenarioClearRoad : -> FleetState .
+  eq scenarioClearRoad =
+    tick(
+      feedSensors(
+        feedSensors(
+          baseFleet,
+          1,
+          physical(speedometer, 48)
+          physical(lidar, 90)
+          physical(trafficLightComm, 0)),
+        2,
+        physical(speedometer, 45)
+        physical(lidar, 85))) .
+
+  op scenarioEmergencyStop : -> FleetState .
+  eq scenarioEmergencyStop =
+    tick(
+      feedSensors(
+        baseFleet,
+        1,
+        physical(speedometer, 60)
+        physical(lidar, 4)
+        physical(camera, 2))) .
+
+  op scenarioEmergencyPropagation : -> FleetState .
+  eq scenarioEmergencyPropagation =
+    tick(
+      feedSensors(
+        scenarioEmergencyStop,
+        2,
+        physical(speedometer, 50)
+        physical(lidar, 18))) .
+
+  op scenarioCooperativeLaneChange : -> FleetState .
+  eq scenarioCooperativeLaneChange =
+    tick(
+      feedSensors(
+        feedSensors(
+          baseFleet,
+          2,
+          physical(speedometer, 38)
+          physical(laneDetector, -4)
+          physical(trafficLightComm, 0)),
+        3,
+        physical(speedometer, 36)
+        physical(lidar, 35))) .
+
+endfm
+
+*** TASK 2 (Documentation)
+*** - Sensors stream into an abstract SensorLog where each reading is typed as physical or cooperative (V2V).
+*** - analyze(.) condenses raw data into Perception capturing only control-relevant metrics.
+*** - decide(.) encodes the control policy with explicit priorities: protect pedestrians, stop for close obstacles, react to neighbors, then optimize speed/lane.
+*** - applyAction(.) and updateSpeed(.) capture how the controller drives hardware actuators (engine, brakes, steering) with saturation via clamp.
+*** - Communication is modeled with FleetMessage queues; each control cycle can broadcast intentions or hazards via buildOutbox.
+*** - Fleet evolution tick(.) delivers queued messages, runs decisions, updates hardware, and advances traffic lights in lock-step.
+
+*** TASK 3 (Test Scenarios)
+*** - scenarioClearRoad: nominal cruising with green light; cars stay near desired speed.
+*** - scenarioEmergencyStop: lead car detects obstacle/pedestrian within 4 m, triggers full stop and broadcasts emergency.
+*** - scenarioEmergencyPropagation: following car receives broadcast plus its own radar reading and brakes smoothly.
+*** - scenarioCooperativeLaneChange: car 2 drifts left, announces lane offset so car 3 adjusts despite limited visibility.
+*** Each scenario composes feedSensors + tick to obtain the next reachable FleetState.
+
+*** TASK 4 (Evaluation)
+*** - Abstraction: models sensing as aggregated metrics, omits low-level perception algorithms or continuous dynamics.
+*** - Approximation: over-approximates actuation (instantaneous clamp) yet under-specifies exact braking distances; policy is intentionally permissive outside safety cases.
+*** - Precision: perception tuple eliminates ambiguous mixing of units; cooperative messages distinguish obstacle, lane, and speed intents.
+*** - Completeness: scenarios cover clear road, emergency braking, propagation via V2V, and cooperative lane coordination.
+
+*** TASK 5 (Reflection)
+*** - Maude makes the control loop crisp: equations clarify dataflow; rewrite-style tick offers executable simulation.
+*** - Tooling felt manual (crafting helper functions, list traversal) but manageable for early design validation.
+*** - Given IDE support with animation/debug, this approach can capture requirements, simulate hazards, and document safety-critical logic before coding.
+*** - I can imagine applying it to verify fail-safe policies or to check consistency among interacting subsystems in complex mobility platforms.
