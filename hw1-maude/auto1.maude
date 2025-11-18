@@ -9,7 +9,6 @@ omod AUTOCARS is
   ***   - Abstract perception (perceiveEvent) and simple control rules
   ***   - Very simple 1D kinematics and actuation model
 
-  inc CONFIGURATION .   *** brings in Configuration, Oid, Msg, etc.
   protecting INT .      *** integer arithmetic
   protecting NAT .      *** natural numbers
   protecting QID .      *** quoted identifiers for car IDs
@@ -21,7 +20,7 @@ omod AUTOCARS is
   *** SORTS AND HIGH-LEVEL TYPES
   *** ----------------------------------------------------------------
 
-  sort SensorKind Event Kind Action Light .
+  sort SensorKind Event Action Light .
 
   *** SensorKind: different hardware sensor types; here for documentation / extension.
   ops GPS SPEED CAM LIDAR RADAR : -> SensorKind [ctor] .
@@ -134,7 +133,7 @@ omod AUTOCARS is
   *** OBJECT IDENTIFIER CONSTANTS (TWO CARS, ONE LIGHT, WORLD)
   *** ----------------------------------------------------------------
 
-  ops carA carB L : -> Oid [ctor] .             *** car identifiers
+  ops carA carB : -> Oid [ctor] .             *** car identifiers
   ops engA brkA whlA sensA ctrlA percA : -> Oid [ctor] .   *** car A subsystems
   ops engB brkB whlB sensB ctrlB percB : -> Oid [ctor] .   *** car B subsystems
   ops light1 world : -> Oid [ctor] .            *** one traffic light + world driver
@@ -190,7 +189,7 @@ omod AUTOCARS is
   *** Route sample(SH) from SensorHub to its Perception.
   *** We find the owning Car (Ow) whose sens field is SH and forward a summarized Event
   *** to the car's Perception object Prc.
-  crl [route-sample] :
+  rl [route-sample] :
     sample(SH)
     < Ow : Car | eng : EngId, brk : BrkId, whl : WhlId, sens : SH, ctrl : Ctl, perc : Prc,
                  pos : P, speed : V, lane : Ln, safeGap : Gap >
@@ -199,8 +198,7 @@ omod AUTOCARS is
     < Ow : Car | eng : EngId, brk : BrkId, whl : WhlId, sens : SH, ctrl : Ctl, perc : Prc,
                  pos : P, speed : V, lane : Ln, safeGap : Gap >
     < SH : SensorHub | gps : Gps, spd : Vspd, cam : Cam, lidar : Ld, radar : Rd >
-    sense(Prc, perceiveEvent(Gps, Vspd, Cam, Ld, Rd, Ln, Gap))
-  if true .
+    sense(Prc, perceiveEvent(Gps, Vspd, Cam, Ld, Rd, Ln, Gap)) .
 
   *** ----------------------------------------------------------------
   *** ABSTRACT PERCEPTION (BLACK-BOX SENSOR FUSION)
@@ -224,7 +222,7 @@ omod AUTOCARS is
     if Rd > 0 /\ Rd <= Gap /\ (Ld > Gap or Ld < 0) .
 
   ceq perceiveEvent(G, V, C, Ld, Rd, Ln, Gap) = pedAt_(C)
-    if C >= 0 /\ C <= Gap /\ (Ld < 0) .
+    if C >= 0 /\ C <= Gap /\ (Ld > Gap or Ld < 0) .
 
   eq  perceiveEvent(G, V, C, Ld, Rd, Ln, Gap) = laneOK(Ln) [owise] .
 
@@ -317,35 +315,34 @@ omod AUTOCARS is
     < O : Car | eng : E0, brk : B0, whl : W0, speed : V, pos : X >
     =>
     < O : Car | eng : E0, brk : B0, whl : W0, speed : V + 2, pos : X + (V + 2) >
-    setThrottle(E0, 70) setBrake(B0, 0) setWheel(W0, 0) .
+    setThrottle(E0, 70) .
 
   rl [cmd-brake] :
     cmd(O, Brake)
     < O : Car | eng : E0, brk : B0, whl : W0, speed : V, pos : X >
     =>
-    < O : Car | eng : E0, brk : B0, whl : W0, speed : imax(0, V - 3), pos : X + imax(0, V - 3) >
-    setThrottle(E0, 0) setBrake(B0, 50) setWheel(W0, 0) .
+    < O : Car | eng : E0, brk : B0, whl : W0, speed : max(0, V - 3), pos : X + max(0, V - 3) >
+    setBrake(B0, 50) .
 
   rl [cmd-hardbrake] :
     cmd(O, HardBrake)
     < O : Car | eng : E0, brk : B0, whl : W0, speed : V, pos : X >
     =>
-    < O : Car | eng : E0, brk : B0, whl : W0, speed : imax(0, V - 8), pos : X + imax(0, V - 8) >
-    setThrottle(E0, 0) setBrake(B0, 100) setWheel(W0, 0) .
+    < O : Car | eng : E0, brk : B0, whl : W0, speed : max(0, V - 8), pos : X + max(0, V - 8) >
+    setThrottle(E0, 0) setBrake(B0, 100) .
 
   rl [cmd-stop] :
     cmd(O, Stop)
     < O : Car | eng : E0, brk : B0, whl : W0, speed : V, pos : X >
     =>
     < O : Car | eng : E0, brk : B0, whl : W0, speed : 0, pos : X >
-    setThrottle(E0, 0) setBrake(B0, 100) setWheel(W0, 0) .
+    setThrottle(E0, 0) setBrake(B0, 100) .
 
   rl [cmd-keep] :
     cmd(O, Keep)
     < O : Car | eng : E0, brk : B0, whl : W0, speed : V, pos : X >
     =>
-    < O : Car | eng : E0, brk : B0, whl : W0, speed : V, pos : X + V >
-    setBrake(B0, 0) setWheel(W0, 0) .
+    < O : Car | eng : E0, brk : B0, whl : W0, speed : V, pos : X + V > .
 
   rl [cmd-steerL] :
     cmd(O, SteerLeft)
@@ -367,21 +364,24 @@ omod AUTOCARS is
 
   *** Engine – clamp throttle to [0,100].
   rl [eng-apply] :
-    setThrottle(En, T) < En : Engine | throttle : G >
+    setThrottle(En, T) 
+    < En : Engine | throttle : G >
     =>
-    < En : Engine | throttle : imax(0, imin(T, 100)) > .
+    < En : Engine | throttle : max(0, min(T, 100)) > .
 
   *** Brake – clamp pressure to [0,100].
   rl [brk-apply] :
-    setBrake(Br, PWR)  < Br : Brake  | pressure : G >
+    setBrake(Br, PWR) 
+    < Br : Brake  | pressure : G >
     =>
-    < Br : Brake  | pressure : imax(0, imin(PWR, 100)) > .
+    < Br : Brake  | pressure : max(0, min(PWR, 100)) > .
 
   *** Wheel – clamp angle to [-45,45].
   rl [whl-apply] :
-    setWheel(Wh, ANG)  < Wh : Wheel  | angle   : G >
+    setWheel(Wh, ANG) 
+    < Wh : Wheel  | angle   : G >
     =>
-    < Wh : Wheel  | angle   : imax(-45, imin(ANG, 45)) > .
+    < Wh : Wheel  | angle   : max(-45, min(ANG, 45)) > .
 
   *** ----------------------------------------------------------------
   *** V2V COMMUNICATION
@@ -393,9 +393,10 @@ omod AUTOCARS is
   rl [v2v-hazard] :
     v2vHazardAtSpeed(O, Vh)
     < O : Car | ctrl : Ctl, speed : V >
+    < Ctl : Control | desired : Des >
     =>
     < O : Car | ctrl : Ctl, speed : V >
-    cmd(O, if Vh < 5 then HardBrake else Brake fi) .
+    < Ctl : Control | desired : if Vh < 5 then HardBrake else Brake fi > .
 
   *** ----------------------------------------------------------------
   *** TRAFFIC LIGHT INTERACTION
@@ -421,16 +422,30 @@ omod AUTOCARS is
     =>
     replyLight(CtrlId, Col) .
 
-  *** ----------------------------------------------------------------
-  *** INITIAL CONFIGURATION: TWO CARS ON A STRAIGHT ROAD + WORLD + LIGHT
-  *** ----------------------------------------------------------------
+endom
+
+
+omod AUTOCARS-TESTS is
+  *** Test and scenario definitions for AUTOCARS.
+  *** This module does NOT contain new transition rules;
+  *** it only defines initial configurations and helper terms
+  *** used with rewrite/search commands.
+
+  including AUTOCARS .
+
+  *** ---------------------------------------------------------
+  *** BASE SCENARIO: TWO CARS ON A STRAIGHT ROAD
+  *** ---------------------------------------------------------
+  *** demo1:
+  ***   - world with tickPeriod 1
+  ***   - traffic light GREEN
+  ***   - carA at pos 0, speed 12, lane 1, safeGap 8
+  ***   - carB at pos 30, speed 8, lane 1, safeGap 6
 
   op demo1 : -> Configuration .
-
   eq demo1 =
      < world : World | tickPeriod : 1 >
      < light1 : TrafficLight | color : Green >
-     *** Car A: in lane 1, faster, behind Car B
      < carA : Car | eng : engA, brk : brkA, whl : whlA, sens : sensA, ctrl : ctrlA, perc : percA,
                      pos : 0, speed : 12, lane : 1, safeGap : 8 >
      < engA : Engine | throttle : 10 >
@@ -439,44 +454,82 @@ omod AUTOCARS is
      < sensA : SensorHub | gps : 0,  spd : 12, cam : 99, lidar : 20, radar : 15 >
      < ctrlA : Control   | desired : Keep >
      < percA : Perception | last : noneEvt, ctrl : ctrlA >
-     *** Car B: in same lane, ahead of Car A
      < carB : Car | eng : engB, brk : brkB, whl : whlB, sens : sensB, ctrl : ctrlB, perc : percB,
                      pos : 30, speed : 8, lane : 1, safeGap : 6 >
      < engB : Engine | throttle : 10 >
      < brkB : Brake  | pressure : 0  >
      < whlB : Wheel  | angle   : 0  >
-     < sensB : SensorHub | gps : 30, spd : 8,  cam : 99, lidar : 6,  radar : 3 >
+     < sensB : SensorHub | gps : 30, spd : 8, cam : 99, lidar : 6,  radar : 3 >
      < ctrlB : Control   | desired : Keep >
      < percB : Perception | last : noneEvt, ctrl : ctrlB > .
 
-  *** ----------------------------------------------------------------
-  *** SCENARIO HELPERS (CONVENIENCE CONFIGURATION FRAGMENTS)
-  *** ----------------------------------------------------------------
+  *** ---------------------------------------------------------
+  *** TEST HELPERS – ENVIRONMENT OVERRIDES
+  *** ---------------------------------------------------------
 
-  *** setLidarA(D): abstract “environment change” where we place an obstacle
-  *** at distance D in front of Car A by adjusting sensA.lidar.
+  var D : Int .
+
+  *** setLidarA(D):
+  ***   configuration fragment that overrides carA’s SensorHub
+  ***   lidar distance to D, keeping other fields fixed as in demo1.
+  ***   Typical use: demo1 setLidarA(5)
   op setLidarA_ : Int -> Configuration .
   eq setLidarA(D) =
      < sensA : SensorHub | gps : 0, spd : 12, cam : 99, lidar : D, radar : 15 > .
 
-  *** setPedA(D): place a pedestrian at distance D as seen by camera of Car A.
+  *** setPedA(D):
+  ***   configuration fragment that encodes a pedestrian detected at distance D
+  ***   in carA’s camera; lidar/radar are set large so obstacle rule does not dominate.
   op setPedA_ : Int -> Configuration .
   eq setPedA(D) =
      < sensA : SensorHub | gps : 0, spd : 12, cam : D, lidar : 100, radar : 100 > .
 
-  *** setRed: turn the traffic light to Red.
+  *** setRed:
+  ***   configuration fragment that turns the traffic light to RED.
   op setRed : -> Configuration .
   eq setRed =
      < light1 : TrafficLight | color : Red > .
 
-  *** ----------------------------------------------------------------
-  *** HELPER FUNCTIONS FOR CLAMPING VALUES
-  *** ----------------------------------------------------------------
+  *** ---------------------------------------------------------
+  *** COMPOSED SCENARIOS
+  *** ---------------------------------------------------------
 
-  op imax : Int Int -> Int .
-  op imin : Int Int -> Int .
+  op obstacleScenarioA : -> Configuration .
+  eq obstacleScenarioA = demo1 setLidarA(5) .
 
-  eq imax(I, J) = if I >= J then I else J fi .
-  eq imin(I, J) = if I <= J then I else J fi .
+  op pedestrianScenarioA : -> Configuration .
+  eq pedestrianScenarioA = demo1 setPedA(2) .
+
+  op redLightScenarioA : -> Configuration .
+  eq redLightScenarioA = demo1 setRed .
+
+  op v2vHazardAtSpeedScenarioB : -> Configuration .
+  eq v2vHazardAtSpeedScenarioB = demo1 v2vHazardAtSpeed(carB, 3) .
 
 endom
+
+*** TEST COMMANDS :
+
+*** Test: check that in a “normal” situation with no obstacles and green light, both cars keep their speed (Keep) and move forward.
+*** rew [6] in AUTOCARS-TESTS : demo1 .
+*** Test: obstacle ahead of carA within safe gap → speed should reduce to <= 9
+*** search [1] in AUTOCARS-TESTS : obstacleScenarioA =>* Cfg:Configuration < carA : Car | speed : V:Int, Atts:AttributeSet > such that V:Int <= 9 .
+*** Test: pedestrian ahead of carA within 2 units → control should decide HardBrake
+*** search [1] in AUTOCARS-TESTS : pedestrianScenarioA =>* Cfg:Configuration < ctrlA : Control | desired : HardBrake > .
+*** Test: red traffic light → carA should come to full stop
+*** search [1] in AUTOCARS-TESTS : redLightScenarioA =>* Cfg:Configuration < ctrlA : Control | desired : Stop > .
+*** Test: test simple V2V protocol: an external event sends Car B a hazard advisory at low speed threshold, so B should Brake or HardBrake immediately.
+*** search [1] in AUTOCARS-TESTS : v2vHazardAtSpeedScenarioB =>* Cfg:Configuration < ctrlB : Control | desired : HardBrake > .
+
+*** ADDITIONAL NOTES:
+
+*** To see detailed search path (all intermediate states/rules applied) after a search command, use:
+*** show path labels number .
+*** show path states number .
+*** where 'number' is the search result final state
+
+*** To see which rules were applied and how many times (including additional statistics), use:
+*** set profile on .
+*** ... run your command ...
+*** show profile .
+*** set profile off .
