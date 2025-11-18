@@ -1,0 +1,22 @@
+rewrites: 21 in 0ms cpu (0ms real) (~ rewrites/second)
+result Configuration: 
+setBrake(brkB, 0) 
+setWheel(whlB, 0) 
+< carA : Car | eng : engA, brk : brkA, whl : whlA, sens : sensA, ctrl : ctrlA, perc : percA, pos : 12, speed : 12, lane : 
+    1, safeGap : 8 >
+< carB : Car | eng : engB, brk : brkB, whl : whlB, sens : sensB, ctrl : ctrlB, perc : percB, pos : 38, speed : 8, lane : 1, safeGap : 6 >
+< engA : Engine |    
+    throttle : 10 >
+< brkA : Brake | pressure : 0 >
+< whlA : Wheel | angle : 0 >
+< sensA : SensorHub | gps : 0, spd : 12, cam : 99, lidar : 20, radar : 15 >
+< percA : Perception | 
+    ctrl : ctrlA, last : noneEvt >
+< engB : Engine | throttle : 10 >
+< brkB : Brake | pressure : 0 >
+< whlB : Wheel | angle : 0 >
+< sensB : SensorHub | gps : 30, spd : 8, cam :    
+    99, lidar : 6, radar : 3 >
+< percB : Perception | ctrl : ctrlB, last : noneEvt >
+< light1 : TrafficLight | color : Green >
+< world : World | tickPeriod : 1 >

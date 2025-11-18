@@ -1,70 +1,185 @@
 omod AUTOCARS is
-  inc CONFIGURATION .
-  protecting INT .
-  protecting NAT .
-  protecting QID .
+  *** Autonomous Car Control System – Algebraic / OO Specification in Maude
+  *** ---------------------------------------------------------------
+  *** Structure:
+  ***   - Objects (Car, Engine, Brake, Wheel, SensorHub, Perception, Control, TrafficLight, World)
+  ***   - Messages (tick, sample, sense, decide, cmd, setThrottle, setBrake, setWheel, v2vHazardAtSpeed,
+  ***               queryLight, replyLight)
+  ***   - Discrete-time behavior driven by "World" ticks
+  ***   - Abstract perception (perceiveEvent) and simple control rules
+  ***   - Very simple 1D kinematics and actuation model
 
+  inc CONFIGURATION .   *** brings in Configuration, Oid, Msg, etc.
+  protecting INT .      *** integer arithmetic
+  protecting NAT .      *** natural numbers
+  protecting QID .      *** quoted identifiers for car IDs
+
+  *** We use Qid (quoted identifiers) as object identifiers where convenient.
   subsort Qid < Oid .
 
+  *** ----------------------------------------------------------------
+  *** SORTS AND HIGH-LEVEL TYPES
+  *** ----------------------------------------------------------------
+
   sort SensorKind Event Kind Action Light .
+
+  *** SensorKind: different hardware sensor types; here for documentation / extension.
   ops GPS SPEED CAM LIDAR RADAR : -> SensorKind [ctor] .
 
+  *** Event: abstract output of the perception subsystem.
+  ***   laneOK(n)            – lane status is OK (we are in lane n).
+  ***   obstacleAt(d)        – static obstacle detected at distance d.
+  ***   carAheadAtSpeed(v)   – lead car detected with relative speed v.
+  ***   pedAt(d)             – pedestrian detected at distance d.
   ops laneOK obstacleAt_ carAheadAtSpeed_ pedAt_ : Int -> Event [ctor] .
-  op noneEvt : -> Event [ctor] .
+  op noneEvt : -> Event [ctor] .   *** no event yet / initial value
 
+  *** Action: high-level decisions from the control unit.
+  ***   Keep        – keep current speed and lane.
+  ***   Accelerate  – increase speed.
+  ***   Brake       – normal braking.
+  ***   HardBrake   – emergency braking.
+  ***   Stop        – full stop.
+  ***   SteerLeft   – change lateral position to the left.
+  ***   SteerRight  – change lateral position to the right.
   ops Keep Accelerate Brake HardBrake Stop SteerLeft SteerRight : -> Action [ctor] .
+
+  *** Light: traffic light color.
   ops Red Yellow Green : -> Light [ctor] .
 
+  *** ----------------------------------------------------------------
+  *** CLASS DECLARATIONS (SYSTEM COMPONENTS)
+  *** ----------------------------------------------------------------
+
+  *** Car – logical “root” object of an autonomous vehicle.
+  *** Fields:
+  ***   eng, brk, whl, sens, ctrl, perc : ids of associated subsystems
+  ***   pos      : longitudinal position (1D road)
+  ***   speed    : current speed
+  ***   lane     : lane index (simplified)
+  ***   safeGap  : safety distance threshold used by perception
   class Car |
     eng : Oid, brk : Oid, whl : Oid, sens : Oid, ctrl : Oid, perc : Oid,
     pos : Int, speed : Int, lane : Int, safeGap : Int .
 
+  *** Engine – throttle control (0..100).
   class Engine | throttle : Int .
+
+  *** Brake – brake pressure (0..100).
   class Brake  | pressure : Int .
+
+  *** Wheel – steering angle (-45..45 degrees).
   class Wheel  | angle : Int .
+
+  *** SensorHub – abstraction of several raw sensors (GPS, speed, camera, lidar, radar).
   class SensorHub | gps : Int, spd : Int, cam : Int, lidar : Int, radar : Int .
+
+  *** Perception – black-box processing of SensorHub data.
+  ***   last : last abstract Event perceived
+  ***   ctrl : id of the paired Control unit to notify
   class Perception | last : Event, ctrl : Oid .
+
+  *** Control – decision logic for a car.
+  ***   desired : currently decided Action (e.g., Keep, Brake, Stop)
   class Control | desired : Action .
+
+  *** TrafficLight – external environment object.
   class TrafficLight | color : Light .
+
+  *** World – environment driver for discrete ticks.
+  ***   tickPeriod : for documentation; actual timing is not modeled here
   class World | tickPeriod : Nat .
 
+  *** ----------------------------------------------------------------
+  *** MESSAGE DECLARATIONS (INTERACTION / PROTOCOL)
+  *** ----------------------------------------------------------------
+
+  *** tick(W)                – world or scheduler tells object W a time step occurred
   msg tick : Oid -> Msg .
+
+  *** sample(SH)             – sensor hub SH should produce a new sample now
   msg sample : Oid -> Msg .
+
+  *** sense(P, E)            – perception component P received an Event E
   msg sense : Oid Event -> Msg .
+
+  *** decide(C)              – control unit C should recompute its desired Action
   msg decide : Oid -> Msg .
+
+  *** apply(X)               – (reserved) generic “apply” message – not used in current model
   msg apply : Oid -> Msg .
+
+  *** cmd(Car, Act)          – tell car Car to perform Action Act
   msg cmd : Oid Action -> Msg .
+
+  *** setThrottle(E, t)      – tell engine E to set throttle to t
   msg setThrottle : Oid Int -> Msg .
+
+  *** setBrake(B, p)         – tell brake B to set pressure to p
   msg setBrake : Oid Int -> Msg .
+
+  *** setWheel(W, a)         – tell wheel W to set steering angle to a
   msg setWheel : Oid Int -> Msg .
+
+  *** v2vHazardAtSpeed(Car, v) – V2V: Car receives hazard advisory with some “critical speed” v
   msg v2vHazardAtSpeed : Oid Int -> Msg .
+
+  *** queryLight(Ctrl)       – ask the traffic light for its current color for control unit Ctrl
   msg queryLight : Oid -> Msg .
+
+  *** replyLight(Ctrl, Col)  – the light replies to Ctrl with color Col
   msg replyLight : Oid Light -> Msg .
 
-  ops carA carB L : -> Oid [ctor] .
-  ops engA brkA whlA sensA ctrlA percA : -> Oid [ctor] .
-  ops engB brkB whlB sensB ctrlB percB : -> Oid [ctor] .
-  ops light1 world : -> Oid [ctor] .
+  *** ----------------------------------------------------------------
+  *** OBJECT IDENTIFIER CONSTANTS (TWO CARS, ONE LIGHT, WORLD)
+  *** ----------------------------------------------------------------
 
-  --- VARIABLES
+  ops carA carB L : -> Oid [ctor] .             *** car identifiers
+  ops engA brkA whlA sensA ctrlA percA : -> Oid [ctor] .   *** car A subsystems
+  ops engB brkB whlB sensB ctrlB percB : -> Oid [ctor] .   *** car B subsystems
+  ops light1 world : -> Oid [ctor] .            *** one traffic light + world driver
+
+  *** ----------------------------------------------------------------
+  *** VARIABLES (USED IN RULES AND EQUATIONS)
+  *** ----------------------------------------------------------------
+  *** Naming convention:
+  ***   TP            : tick period (Nat)
+  ***   SH, Ow, EngId, BrkId, WhlId, Ctl, Prc, O, En, Br, Wh, PObj, CtrlId : object ids (Oid)
+  ***   G, V, C       : generic sensor values (GPS pos, speed, camera reading)
+  ***   Ld, Rd        : lidar distance, radar distance
+  ***   Gps, Vspd, Cam: more descriptive GPS, speed, camera readings
+  ***   P, V0, Ln, Gap: position, initial speed, lane, safe gap
+  ***   X, X0, D      : positions / distances
+  ***   Vf, Vh        : forward / hazard speed parameters
+  ***   T, PWR, ANG   : throttle%, brake pressure%, wheel angle
+  ***   E0, B0, W0    : engine/brake/wheel ids in particular rules
+  ***   ACT, Des      : requested Action, previously desired Action
+  ***   Evt, LPrev    : current / previous Event in Perception
+  ***   Col           : Light color
+  ***   I, J          : ints for imax/imin helper functions
+
   vars TP : Nat .
-  vars SH Ow EngId BrkId WhlId Ctl Prc O En Br Wh PObj Cid : Oid .
+  vars SH Ow EngId BrkId WhlId Ctl Prc O En Br Wh PObj CtrlId : Oid .
   vars G V C Ld Rd Gps Vspd Cam P V0 Ln Gap X X0 D Vf Vh : Int .
   vars T PWR ANG : Int .
   vars E0 B0 W0 : Oid .
   var  ACT Des : Action .
   var  Evt LPrev : Event .
   var  Col : Light .
-  vars I J : Int .   --- for imax/imin equations
+  vars I J : Int .
 
-  --- world tick
+  *** ----------------------------------------------------------------
+  *** WORLD-LEVEL BEHAVIOR (DRIVING TICKS)
+  *** ----------------------------------------------------------------
+
+  *** World periodically notifies both sensor hubs (sensA and sensB) to tick.
   rl [world-tick-A] :
     < world : World | tickPeriod : TP >
     =>
     < world : World | tickPeriod : TP >
     tick(sensA) tick(sensB) .
 
-  --- sensors: on tick -> sample
+  *** SensorHub reacts to tick by issuing a sample request for itself.
   rl [sensor-tick] :
     tick(SH)
     < SH : SensorHub | gps : G, spd : V, cam : C, lidar : Ld, radar : Rd >
@@ -72,28 +187,54 @@ omod AUTOCARS is
     < SH : SensorHub | gps : G, spd : V, cam : C, lidar : Ld, radar : Rd >
     sample(SH) .
 
-  --- route sample to Perception
+  *** Route sample(SH) from SensorHub to its Perception.
+  *** We find the owning Car (Ow) whose sens field is SH and forward a summarized Event
+  *** to the car's Perception object Prc.
   crl [route-sample] :
     sample(SH)
-    < Ow : Car | eng : EngId, brk : BrkId, whl : WhlId, sens : SH, ctrl : Ctl, perc : Prc, pos : P, speed : V, lane : Ln, safeGap : Gap >
+    < Ow : Car | eng : EngId, brk : BrkId, whl : WhlId, sens : SH, ctrl : Ctl, perc : Prc,
+                 pos : P, speed : V, lane : Ln, safeGap : Gap >
     < SH : SensorHub | gps : Gps, spd : Vspd, cam : Cam, lidar : Ld, radar : Rd >
     =>
-    < Ow : Car | eng : EngId, brk : BrkId, whl : WhlId, sens : SH, ctrl : Ctl, perc : Prc, pos : P, speed : V, lane : Ln, safeGap : Gap >
+    < Ow : Car | eng : EngId, brk : BrkId, whl : WhlId, sens : SH, ctrl : Ctl, perc : Prc,
+                 pos : P, speed : V, lane : Ln, safeGap : Gap >
     < SH : SensorHub | gps : Gps, spd : Vspd, cam : Cam, lidar : Ld, radar : Rd >
     sense(Prc, perceiveEvent(Gps, Vspd, Cam, Ld, Rd, Ln, Gap))
   if true .
 
-  --- abstract perception: USE DECLARED UPPERCASE VARS
+  *** ----------------------------------------------------------------
+  *** ABSTRACT PERCEPTION (BLACK-BOX SENSOR FUSION)
+  *** ----------------------------------------------------------------
+
+  *** perceiveEvent(Gps, Speed, Cam, Lidar, Radar, Lane, SafeGap)
+  *** returns a single abstract Event for the Control subsystem.
+
   op perceiveEvent : Int Int Int Int Int Int Int -> Event .
+
+  *** Rule of thumb (priority order):
+  ***   1. If LIDAR sees an obstacle within SafeGap in front, treat as obstacle.
+  ***   2. Else, if RADAR sees a car within SafeGap in front, treat as lead car.
+  ***   3. Else, if CAMERA sees a pedestrian within SafeGap while LIDAR is “behind”,
+  ***      treat as pedestrian.
+  ***   4. Otherwise, lane is OK.
   ceq perceiveEvent(G, V, C, Ld, Rd, Ln, Gap) = obstacleAt_(Ld)
     if Ld <= Gap /\ Ld >= 0 .
+
   ceq perceiveEvent(G, V, C, Ld, Rd, Ln, Gap) = carAheadAtSpeed_(Rd)
     if Rd > 0 /\ Rd <= Gap /\ (Ld > Gap or Ld < 0) .
+
   ceq perceiveEvent(G, V, C, Ld, Rd, Ln, Gap) = pedAt_(C)
     if C >= 0 /\ C <= Gap /\ (Ld < 0) .
+
   eq  perceiveEvent(G, V, C, Ld, Rd, Ln, Gap) = laneOK(Ln) [owise] .
 
-  --- perception stores and triggers decision
+  *** ----------------------------------------------------------------
+  *** PERCEPTION → CONTROL COORDINATION
+  *** ----------------------------------------------------------------
+
+  *** When Perception Prc receives a sense(Prc, Evt) message, it:
+  ***   - updates its last perceived Event
+  ***   - triggers a decision in its paired Control unit Ctl
   rl [perception-update] :
     sense(Prc, Evt)
     < Prc : Perception | last : LPrev, ctrl : Ctl >
@@ -101,7 +242,13 @@ omod AUTOCARS is
     < Prc : Perception | last : Evt, ctrl : Ctl >
     decide(Ctl) .
 
-  --- decisions
+  *** ----------------------------------------------------------------
+  *** CONTROL DECISION RULES
+  *** ----------------------------------------------------------------
+
+  *** Obstacle ahead: distance D
+  ***   - D <= 2  => HardBrake
+  ***   - else    => Brake
   rl [decide-obs] :
     decide(Ctl)
     < Ctl : Control | desired : Des >
@@ -109,6 +256,9 @@ omod AUTOCARS is
     =>
     < Ctl : Control | desired : if D <= 2 then HardBrake else Brake fi > .
 
+  *** Pedestrian at distance D:
+  ***   - D <= 1  => Stop (immediate full stop)
+  ***   - else    => HardBrake
   rl [decide-ped] :
     decide(Ctl)
     < Ctl : Control | desired : Des >
@@ -116,6 +266,10 @@ omod AUTOCARS is
     =>
     < Ctl : Control | desired : if D <= 1 then Stop else HardBrake fi > .
 
+  *** Lead car ahead with relative speed Vf:
+  ***   - Vf < 0         => approaching fast -> Brake
+  ***   - 0 <= Vf < 10   => slow lead car -> Brake
+  ***   - Vf >= 10       => far enough -> Keep
   rl [decide-carAhead] :
     decide(Ctl)
     < Ctl : Control | desired : Des >
@@ -123,6 +277,7 @@ omod AUTOCARS is
     =>
     < Ctl : Control | desired : if Vf < 0 then Brake else if Vf < 10 then Brake else Keep fi fi > .
 
+  *** Lane OK event: default behavior is to Keep.
   rl [decide-laneOK] :
     decide(Ctl)
     < Ctl : Control | desired : Des >
@@ -130,13 +285,18 @@ omod AUTOCARS is
     =>
     < Ctl : Control | desired : Keep > .
 
+  *** Traffic-light override: red always forces Stop.
   rl [decide-light] :
     replyLight(Ctl, Red)
     < Ctl : Control | desired : Des >
     =>
     < Ctl : Control | desired : Stop > .
 
-  --- issue command
+  *** ----------------------------------------------------------------
+  *** CONTROL → CAR: ISSUING COMMANDS
+  *** ----------------------------------------------------------------
+
+  *** Once Control has a desired action ACT, it issues cmd(Car, ACT) to its Car.
   rl [control-issue] :
     < O : Car | ctrl : Ctl, perc : Prc, eng : E0, brk : B0, whl : W0, speed : V0, pos : X0 >
     < Ctl : Control | desired : ACT >
@@ -144,7 +304,14 @@ omod AUTOCARS is
     < O : Car | ctrl : Ctl, perc : Prc, eng : E0, brk : B0, whl : W0, speed : V0, pos : X0 >
     cmd(O, ACT) .
 
-  --- actuation + kinematics
+  *** ----------------------------------------------------------------
+  *** CAR EXECUTION OF ACTIONS (KINEMATICS + ACTUATION)
+  *** ----------------------------------------------------------------
+
+  *** Simplified kinematics:
+  ***   - speed and position updated using discrete steps
+  ***   - then map action to hardware commands (Engine, Brake, Wheel)
+
   rl [cmd-accelerate] :
     cmd(O, Accelerate)
     < O : Car | eng : E0, brk : B0, whl : W0, speed : V, pos : X >
@@ -178,7 +345,7 @@ omod AUTOCARS is
     < O : Car | eng : E0, brk : B0, whl : W0, speed : V, pos : X >
     =>
     < O : Car | eng : E0, brk : B0, whl : W0, speed : V, pos : X + V >
-    setThrottle(E0, 10) setBrake(B0, 0) setWheel(W0, 0) .
+    setBrake(B0, 0) setWheel(W0, 0) .
 
   rl [cmd-steerL] :
     cmd(O, SteerLeft)
@@ -194,15 +361,35 @@ omod AUTOCARS is
     < O : Car | eng : E0, brk : B0, whl : W0, speed : V, pos : X + V >
     setWheel(W0, 10) .
 
-  --- hardware apply
-  rl [eng-apply] : setThrottle(En, T) < En : Engine | throttle : G >
-                 => < En : Engine | throttle : imax(0, imin(T, 100)) > .
-  rl [brk-apply] : setBrake(Br, PWR)  < Br : Brake  | pressure : G >
-                 => < Br : Brake  | pressure : imax(0, imin(PWR, 100)) > .
-  rl [whl-apply] : setWheel(Wh, ANG)  < Wh : Wheel  | angle   : G >
-                 => < Wh : Wheel  | angle   : imax(-45, imin(ANG, 45)) > .
+  *** ----------------------------------------------------------------
+  *** HARDWARE COMPONENT BEHAVIOR (ENGINE, BRAKE, WHEEL)
+  *** ----------------------------------------------------------------
 
-  --- V2V
+  *** Engine – clamp throttle to [0,100].
+  rl [eng-apply] :
+    setThrottle(En, T) < En : Engine | throttle : G >
+    =>
+    < En : Engine | throttle : imax(0, imin(T, 100)) > .
+
+  *** Brake – clamp pressure to [0,100].
+  rl [brk-apply] :
+    setBrake(Br, PWR)  < Br : Brake  | pressure : G >
+    =>
+    < Br : Brake  | pressure : imax(0, imin(PWR, 100)) > .
+
+  *** Wheel – clamp angle to [-45,45].
+  rl [whl-apply] :
+    setWheel(Wh, ANG)  < Wh : Wheel  | angle   : G >
+    =>
+    < Wh : Wheel  | angle   : imax(-45, imin(ANG, 45)) > .
+
+  *** ----------------------------------------------------------------
+  *** V2V COMMUNICATION
+  *** ----------------------------------------------------------------
+
+  *** Very simple V2V rule:
+  ***   If Car receives v2vHazardAtSpeed(O, Vh), it immediately decides to Brake or HardBrake
+  ***   depending on the advisory speed threshold Vh.
   rl [v2v-hazard] :
     v2vHazardAtSpeed(O, Vh)
     < O : Car | ctrl : Ctl, speed : V >
@@ -210,46 +397,85 @@ omod AUTOCARS is
     < O : Car | ctrl : Ctl, speed : V >
     cmd(O, if Vh < 5 then HardBrake else Brake fi) .
 
-  --- traffic lights
-  rl [query-light-A] : < world : World | tickPeriod : TP > => < world : World | tickPeriod : TP > queryLight(ctrlA) .
-  rl [query-light-B] : < world : World | tickPeriod : TP > => < world : World | tickPeriod : TP > queryLight(ctrlB) .
-  rl [light-reply]   : queryLight(Cid) < light1 : TrafficLight | color : Col > => replyLight(Cid, Col) .
+  *** ----------------------------------------------------------------
+  *** TRAFFIC LIGHT INTERACTION
+  *** ----------------------------------------------------------------
 
-  --- initial configuration
+  *** World periodically queries the traffic light on behalf of each control unit.
+  rl [query-light-A] :
+    < world : World | tickPeriod : TP >
+    =>
+    < world : World | tickPeriod : TP >
+    queryLight(ctrlA) .
+
+  rl [query-light-B] :
+    < world : World | tickPeriod : TP >
+    =>
+    < world : World | tickPeriod : TP >
+    queryLight(ctrlB) .
+
+  *** Light answers with its current color.
+  rl [light-reply] :
+    queryLight(CtrlId)
+    < light1 : TrafficLight | color : Col >
+    =>
+    replyLight(CtrlId, Col) .
+
+  *** ----------------------------------------------------------------
+  *** INITIAL CONFIGURATION: TWO CARS ON A STRAIGHT ROAD + WORLD + LIGHT
+  *** ----------------------------------------------------------------
+
   op demo1 : -> Configuration .
+
   eq demo1 =
      < world : World | tickPeriod : 1 >
      < light1 : TrafficLight | color : Green >
+     *** Car A: in lane 1, faster, behind Car B
      < carA : Car | eng : engA, brk : brkA, whl : whlA, sens : sensA, ctrl : ctrlA, perc : percA,
                      pos : 0, speed : 12, lane : 1, safeGap : 8 >
      < engA : Engine | throttle : 10 >
      < brkA : Brake  | pressure : 0  >
      < whlA : Wheel  | angle   : 0  >
-     < sensA : SensorHub | gps : 0, spd : 12, cam : 99, lidar : 20, radar : 15 >
+     < sensA : SensorHub | gps : 0,  spd : 12, cam : 99, lidar : 20, radar : 15 >
      < ctrlA : Control   | desired : Keep >
      < percA : Perception | last : noneEvt, ctrl : ctrlA >
+     *** Car B: in same lane, ahead of Car A
      < carB : Car | eng : engB, brk : brkB, whl : whlB, sens : sensB, ctrl : ctrlB, perc : percB,
                      pos : 30, speed : 8, lane : 1, safeGap : 6 >
      < engB : Engine | throttle : 10 >
      < brkB : Brake  | pressure : 0  >
      < whlB : Wheel  | angle   : 0  >
-     < sensB : SensorHub | gps : 30, spd : 8, cam : 99, lidar : 6, radar : 3 >
+     < sensB : SensorHub | gps : 30, spd : 8,  cam : 99, lidar : 6,  radar : 3 >
      < ctrlB : Control   | desired : Keep >
      < percB : Perception | last : noneEvt, ctrl : ctrlB > .
 
-  --- scenario helpers
+  *** ----------------------------------------------------------------
+  *** SCENARIO HELPERS (CONVENIENCE CONFIGURATION FRAGMENTS)
+  *** ----------------------------------------------------------------
+
+  *** setLidarA(D): abstract “environment change” where we place an obstacle
+  *** at distance D in front of Car A by adjusting sensA.lidar.
   op setLidarA_ : Int -> Configuration .
-  eq setLidarA(D) = < sensA : SensorHub | gps : 0, spd : 12, cam : 99, lidar : D, radar : 15 > .
+  eq setLidarA(D) =
+     < sensA : SensorHub | gps : 0, spd : 12, cam : 99, lidar : D, radar : 15 > .
 
+  *** setPedA(D): place a pedestrian at distance D as seen by camera of Car A.
   op setPedA_ : Int -> Configuration .
-  eq setPedA(D) = < sensA : SensorHub | gps : 0, spd : 12, cam : D, lidar : 100, radar : 100 > .
+  eq setPedA(D) =
+     < sensA : SensorHub | gps : 0, spd : 12, cam : D, lidar : 100, radar : 100 > .
 
+  *** setRed: turn the traffic light to Red.
   op setRed : -> Configuration .
-  eq setRed = < light1 : TrafficLight | color : Red > .
+  eq setRed =
+     < light1 : TrafficLight | color : Red > .
 
-  --- clamp helpers
+  *** ----------------------------------------------------------------
+  *** HELPER FUNCTIONS FOR CLAMPING VALUES
+  *** ----------------------------------------------------------------
+
   op imax : Int Int -> Int .
   op imin : Int Int -> Int .
+
   eq imax(I, J) = if I >= J then I else J fi .
   eq imin(I, J) = if I <= J then I else J fi .
 
