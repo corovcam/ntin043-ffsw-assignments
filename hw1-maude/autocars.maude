@@ -140,7 +140,8 @@ omod AUTOCARS is
   *** ----------------------------------------------------------------
   *** Naming convention:
   ***   TP : tick period (Nat)
-  ***   SH, Ow, EngId, BrkId, WhlId, Ctl, Prc, O, En, Br, Wh, PObj, CtrlId : object ids (Oid) - i.e. sensor hub, owning car, engine, brake, wheel, control, perception, generic car object, engine/brake/wheel in particular rules, perceived object, control unit id
+  ***   SH, Ow, EngId, BrkId, WhlId, Ctl, Prc, O, En, Br, Wh, PObj, CtrlId : object ids (Oid) - 
+  ***     i.e. sensor hub, owning car, engine, brake, wheel, control, perception, generic car object, engine/brake/wheel in particular rules, perceived object, control unit id
   ***   G, V, C : generic sensor values (GPS pos, speed, camera reading)
   ***   Ld, Rd : lidar distance, radar distance
   ***   Gps, Vspd, Cam: more descriptive GPS, speed, camera readings
@@ -290,12 +291,26 @@ omod AUTOCARS is
   *** ----------------------------------------------------------------
 
   *** Once Control has a desired action ACT, it issues cmd(Car, ACT) to its Car.
-  rl [control-issue] :
+
+  *** Normal issue for non-hazard actions
+  crl [control-issue-normal] :
     < O : Car | ctrl : Ctl, perc : Prc, eng : E0, brk : B0, whl : W0, speed : V0, pos : X0 >
     < Ctl : Control | desired : ACT >
     =>
     < O : Car | ctrl : Ctl, perc : Prc, eng : E0, brk : B0, whl : W0, speed : V0, pos : X0 >
-    cmd(O, ACT) .
+    cmd(O, ACT)
+    if ACT =/= HardBrake .
+
+  *** If HardBrake is issued, also broadcast V2V hazard to others (simplified: sending to carB/carA).
+  *** We use a conditional rule to check if ACT is HardBrake.
+  crl [control-issue-hazard] :
+    < O : Car | ctrl : Ctl, perc : Prc, eng : E0, brk : B0, whl : W0, speed : V0, pos : X0 >
+    < Ctl : Control | desired : ACT >
+    =>
+    < O : Car | ctrl : Ctl, perc : Prc, eng : E0, brk : B0, whl : W0, speed : V0, pos : X0 >
+    cmd(O, ACT)
+    v2vHazardAtSpeed(if O == carA then carB else carA fi, V0) 
+    if ACT == HardBrake .
 
   *** ----------------------------------------------------------------
   *** CAR EXECUTION OF ACTIONS (KINEMATICS + ACTUATION)
@@ -466,8 +481,16 @@ omod AUTOCARS-TESTS is
   eq setLidarA(D) =
      < sensA : SensorHub | gps : 0, spd : 12, cam : 99, lidar : D, radar : 15 > .
 
-  op setPedA_ : Int -> Configuration .
-  eq setPedA(D) =
+  op setRadarA_ : Int -> Configuration .
+  eq setRadarA(D) =
+    < sensA : SensorHub | gps : 0, spd : 12, cam : 99, lidar : 20, radar : D > .
+
+  op setLidarB_ : Int -> Configuration .
+  eq setLidarB(D) =
+    < sensB : SensorHub | gps : 30, spd : 8, cam : 99, lidar : D, radar : 3 > .
+
+  op setCamA_ : Int -> Configuration .
+  eq setCamA(D) =
      < sensA : SensorHub | gps : 0, spd : 12, cam : D, lidar : 100, radar : 100 > .
 
   op setRed : -> Configuration .
@@ -482,38 +505,46 @@ omod AUTOCARS-TESTS is
   eq obstacleScenarioA = demo1 setLidarA(5) .
 
   op pedestrianScenarioA : -> Configuration .
-  eq pedestrianScenarioA = demo1 setPedA(2) .
+  eq pedestrianScenarioA = demo1 setCamA(2) .
 
   op redLightScenarioA : -> Configuration .
   eq redLightScenarioA = demo1 setRed .
 
-  op v2vHazardAtSpeedScenarioB : -> Configuration .
-  eq v2vHazardAtSpeedScenarioB = demo1 v2vHazardAtSpeed(carB, 3) .
+  op carAheadScenarioA : -> Configuration .
+  eq carAheadScenarioA = demo1 setRadarA(4) .
+
+  op carBHardBrakeV2VScenario : -> Configuration .
+  eq carBHardBrakeV2VScenario = demo1 setLidarB(2) .
 
 endom
 
 *** TEST COMMANDS :
 
 *** Test: check that in a “normal” situation with no obstacles and green light, both cars keep their speed (Keep) and move forward.
-*** rew [6] in AUTOCARS-TESTS : demo1 .
+*** `rew [6] in AUTOCARS-TESTS : demo1 .`
 *** Test: obstacle ahead of carA within safe gap → speed should reduce to <= 9
-*** search [1] in AUTOCARS-TESTS : obstacleScenarioA =>* Cfg:Configuration < carA : Car | speed : V:Int, Atts:AttributeSet > such that V:Int <= 9 .
+*** `search [1] in AUTOCARS-TESTS : obstacleScenarioA =>* Cfg:Configuration < carA : Car | speed : V:Int, Atts:AttributeSet > such that V:Int <= 9 .`
 *** Test: pedestrian ahead of carA within 2 units → control should decide HardBrake
-*** search [1] in AUTOCARS-TESTS : pedestrianScenarioA =>* Cfg:Configuration < ctrlA : Control | desired : HardBrake > .
+*** `search [1] in AUTOCARS-TESTS : pedestrianScenarioA =>* Cfg:Configuration < ctrlA : Control | desired : HardBrake > .`
 *** Test: red traffic light → carA should come to full stop
-*** search [1] in AUTOCARS-TESTS : redLightScenarioA =>* Cfg:Configuration < ctrlA : Control | desired : Stop > .
-*** Test: test simple V2V protocol: an external event sends Car B a hazard advisory at low speed threshold, so B should Brake or HardBrake immediately.
-*** search [1] in AUTOCARS-TESTS : v2vHazardAtSpeedScenarioB =>* Cfg:Configuration < ctrlB : Control | desired : HardBrake > .
+*** `search [1] in AUTOCARS-TESTS : redLightScenarioA =>* Cfg:Configuration < ctrlA : Control | desired : Stop > .`
+*** Test: radar detects a slow lead car within safe gap → perceive carAheadAtSpeed and Brake via decide-carAhead.
+*** `search [1] in AUTOCARS-TESTS : carAheadScenarioA =>* Cfg:Configuration < percA : Perception | last : carAheadAtSpeed_(4), ctrl : ctrlA > < ctrlA : Control | desired : Brake > .`
+*** Test: if carB detects a close obstacle and HardBrakes, it should broadcast a V2V hazard to the following carA.
+*** `search [1] in AUTOCARS-TESTS : carBHardBrakeV2VScenario =>* Cfg:Configuration v2vHazardAtSpeed(carA, Vh:Int) .`
+***  or for more depth: `search [1] in AUTOCARS-TESTS : carBHardBrakeV2VScenario =>* Cfg:Configuration setBrake(brkB, 100) < ctrlA : Control | desired : Brake > .`
 
 *** ADDITIONAL NOTES:
 
 *** To see detailed search path (all intermediate states/rules applied) after a search command, use:
-*** show path labels number .
-*** show path states number .
-*** where 'number' is the search result final state
+*** `show path labels <state number> .`
+*** `show path states <state number> .`
+*** where <state number> is the search result final state
 
 *** To see which rules were applied and how many times (including additional statistics), use:
+*** ```
 *** set profile on .
 *** ... run your command ...
 *** show profile .
 *** set profile off .
+*** ```

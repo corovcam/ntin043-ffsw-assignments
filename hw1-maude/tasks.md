@@ -82,7 +82,7 @@ sequenceDiagram
 
 Maps events to deterministic actions:
 
-* **obstacle** → Brake / HardBrake
+* **obstacle** → Brake / HardBrake / SteerLeft (if far enough)
 * **pedestrian** → Stop / HardBrake
 * **car ahead** → Brake / Keep
 * **red light** → Stop
@@ -99,7 +99,9 @@ Rules enforce valid ranges, providing a simplified abstraction of physical hardw
 #### Communication
 
 * **Traffic light protocol**: query + reply.
-* **V2V**: hazard message forces emergency action.
+* **V2V**: 
+  * **Receiving**: hazard message forces emergency action.
+  * **Sending**: if a car decides to `HardBrake`, it broadcasts a hazard message to others.
 
 
 ## Task 3 – Test Cases
@@ -131,6 +133,7 @@ It keeps only **logical structure** (sensors → perception → control → actu
 
 * Sensor noise, failures, delays are ignored.
 * V2V and traffic lights use extremely simple message patterns.
+* V2V does not check car spatial relationships (lead/follow, etc.).
 * No collision checking or environment evolution rules.
 
 ### Ambiguity vs Precision
@@ -150,11 +153,11 @@ It keeps only **logical structure** (sensors → perception → control → actu
 The model covers these scenarios:
 
 * normal driving
-* obstacle avoidance
+* obstacle avoidance (braking or steering)
 * pedestrian detection
 * car-following behavior
 * traffic-light compliance
-* V2V hazard communication
+* V2V hazard communication (sending and receiving)
 
 The model is **not complete** for general autonomous driving but hopefully complete relative to the assignment scope.
 
