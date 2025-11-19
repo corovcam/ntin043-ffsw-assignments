@@ -161,8 +161,6 @@ The model covers these scenarios:
 
 The model is **not complete** for general autonomous driving but hopefully complete relative to the assignment scope.
 
----
-
 ## Task 5 – Opinion
 
 The specification language seems quite antique, with a weird similarity to Haskell (which I already used, and would prefer it if there existed like a library for specifications) and I think it is just terribly complicated to use for the the primary use-case of this task to model such a complicated system. I would prefer a language to be primarily tailored for modeling big systems, with easy-to-read documentation, more tutorials, more examples, better IDE support, debugger, basically anything that makes learning such a language not a total pain. That would also increase knowledge base, StackOverflow threads, etc. because the adoption rate would be faster. But I also understand this language can be used for more complicated mathematical proofs, theorem definitions, etc. But is it really necessary to have these super low-level features available when you want to build a more robust system specification?
