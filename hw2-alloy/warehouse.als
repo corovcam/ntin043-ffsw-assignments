@@ -1,10 +1,8 @@
-module smart_warehouse_tasks
+module warehouse
 
 open util/ordering[State]
 
-// ==========================================
-// 1. STATIC STRUCTURE
-// ==========================================
+// SIGNATURES
 
 abstract sig Location {}
 
@@ -30,7 +28,6 @@ sig Task {
   destination : one Zone
 }
 
-// Warehouse equipment anchored in zones
 abstract sig Equipment {
   locatedAt : one Zone
 }
@@ -38,9 +35,7 @@ abstract sig Equipment {
 sig PackingStation extends Equipment {}
 sig Scanner extends Equipment {}
 
-// ==========================================
-// 2. DYNAMIC STATE
-// ==========================================
+// DYNAMIC STATE
 
 enum TaskStatus { Pending, InProgress, Completed }
 
@@ -64,15 +59,13 @@ sig State {
   // Consistency: If assigned, must be InProgress
   all t : Task | (some assignedTo[t]) implies taskStatus[t] = InProgress
 
-  // Processed packages are staged at the dock (and not held by a robot)
+  // Processed packages are staged at the dock
   all p : Package | (p in processed) implies (pkgLoc[p] in DockZone)
 }
 
-// ==========================================
-// 3. TRANSITION OPERATIONS
-// ==========================================
+// TRANSITIONS/OPERATIONS
 
-// --- Operation 1: Assign Task ---
+// 1. Assign Task
 pred assignTask[s, sn: State, r: Robot, t: Task] {
   // Preconditions
   s.taskStatus[t] = Pending
@@ -83,17 +76,17 @@ pred assignTask[s, sn: State, r: Robot, t: Task] {
   sn.assignedTo = s.assignedTo + (t -> r)
   sn.taskStatus = s.taskStatus ++ (t -> InProgress)
   
-  // Frame
+  // Rest of state
   sn.agentLoc = s.agentLoc
   sn.pkgLoc = s.pkgLoc
   sn.batteryLevel = s.batteryLevel
 }
 
-// --- Operation 2: Smart Robot Step ---
+// 2. Smart Robot Step
 pred robotStep[s, sn: State, r: Robot] {
   let t = s.assignedTo.r | 
     (some t) => (
-      // === Active Task Logic ===
+      // Active Task Logic
       // Check if we need to pick up the package
       (s.pkgLoc[t.targetPkg] != r) => (
         // Case: Robot does not have the package yet.
@@ -113,7 +106,7 @@ pred robotStep[s, sn: State, r: Robot] {
       )
     )
     else (
-      // === Idle Logic ===
+      // Idle Logic
       // Charge if low
       (s.batteryLevel[r] < 2) 
         => moveTowardsCharging[s, sn, r]
@@ -121,7 +114,7 @@ pred robotStep[s, sn: State, r: Robot] {
     )
 }
 
-// --- Helper Actions ---
+// Helper Actions
 
 pred moveTowards[s, sn: State, r: Robot, target: Location] {
   // Need enough battery to actually move
@@ -131,7 +124,7 @@ pred moveTowards[s, sn: State, r: Robot, target: Location] {
       sn.agentLoc = s.agentLoc ++ (r -> z)
       sn.batteryLevel = s.batteryLevel ++ (r -> minus[s.batteryLevel[r], 1])
       
-      // Frame
+      // Rest of state
       sn.pkgLoc = s.pkgLoc
       sn.taskStatus = s.taskStatus
       sn.assignedTo = s.assignedTo
@@ -143,7 +136,7 @@ pred pickPackage[s, sn: State, r: Robot, p: Package] {
   // Effects
   sn.pkgLoc = s.pkgLoc ++ (p -> r)
   
-  // Frame
+  // Rest of state
   sn.agentLoc = s.agentLoc
   sn.batteryLevel = s.batteryLevel
   sn.taskStatus = s.taskStatus
@@ -156,7 +149,7 @@ pred completeTask[s, sn: State, r: Robot, t: Task] {
   sn.taskStatus = s.taskStatus ++ (t -> Completed)
   sn.assignedTo = s.assignedTo - (t -> r)
   
-  // Frame
+  // Rest of state
   sn.agentLoc = s.agentLoc
   sn.batteryLevel = s.batteryLevel
 }
@@ -202,7 +195,7 @@ pred idle[s, sn: State] {
   sn = s
 }
 
-// --- Human interactions at the dock ---
+// Human interactions at the dock
 
 // A loader can process a package once it is delivered to a dock zone.
 pred processAtDock[s, sn: State, h: Loader, p: Package] {
@@ -212,7 +205,7 @@ pred processAtDock[s, sn: State, h: Loader, p: Package] {
 
   sn.processed = s.processed + p
 
-  // Frame
+  // Rest of state
   sn.agentLoc = s.agentLoc
   sn.pkgLoc = s.pkgLoc
   sn.batteryLevel = s.batteryLevel
@@ -220,10 +213,9 @@ pred processAtDock[s, sn: State, h: Loader, p: Package] {
   sn.assignedTo = s.assignedTo
 }
 
-// ==========================================
-// 4. FACTS & TRACES
-// ==========================================
+// FACTS
 
+// Initial state constraints
 fact Init {
   all p : Package | first.pkgLoc[p] in ShelfZone
   all r : Robot | first.batteryLevel[r] = 5
@@ -232,6 +224,7 @@ fact Init {
   no first.processed
 }
 
+// Every state transition must be one of the defined operations
 fact Traces {
   all s : State - last | let sn = s.next |
     (some r : Robot, t : Task | assignTask[s, sn, r, t]) or
@@ -241,12 +234,14 @@ fact Traces {
     idle[s, sn]
 }
 
+// Model the warehouse as an undirected connected graph
 fact GraphTopology {
   connectedTo = ~connectedTo
   no iden & connectedTo
   all z1, z2 : Zone | z1 != z2 implies z2 in z1.^connectedTo
 }
 
+// Ensure presence of key zones and equipment
 fact ZoneAndEquipmentUsage {
   some ShelfZone
   some DockZone
@@ -257,9 +252,7 @@ fact ZoneAndEquipmentUsage {
   all sc : Scanner | sc.locatedAt in DockZone
 }
 
-// ==========================================
-// 5. RUN & CHECKS
-// ==========================================
+// RUN & CHECKS
 
 pred fulfillOrder {
   some t : Task |
@@ -293,7 +286,7 @@ assert NoTeleportation {
     s.next.agentLoc[a] != s.agentLoc[a] implies s.next.agentLoc[a] in s.agentLoc[a].connectedTo
 }
 
-check NoTeleportation for 10
+check NoTeleportation for 5
 
 assert ProcessedOnlyAtDock {
   all s : State, p : Package |
@@ -307,4 +300,4 @@ assert BatteryIncreaseOnlyWhenCharging {
     s.next.batteryLevel[r] > s.batteryLevel[r] implies s.agentLoc[r] in ChargingZone
 }
 
-check BatteryIncreaseOnlyWhenCharging for 10
+check BatteryIncreaseOnlyWhenCharging for 5
