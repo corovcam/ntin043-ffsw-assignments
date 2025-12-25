@@ -1,7 +1,6 @@
-module warehouse
+module smart_warehouse_tasks
 
 open util/ordering[State]
-open util/integer // Use 'sub' for subtraction
 
 // ==========================================
 // 1. STATIC STRUCTURE
@@ -38,7 +37,7 @@ sig State {
   agentLoc : Agent -> one Zone,
   pkgLoc   : Package -> one (Zone + Robot),
   batteryLevel : Robot -> one Int,
-  tStatus : Task -> one TaskStatus, // Renamed to avoid shadowing
+  taskStatus : Task -> one TaskStatus,
   assignedTo : Task -> lone Robot
 } {
   // Invariants
@@ -47,11 +46,11 @@ sig State {
   // Battery limits (0-10)
   all r : Robot | batteryLevel[r] >= 0 and batteryLevel[r] <= 10
   
-  // Allocation
+  // Allocation: A robot can only have ONE active task
   all r : Robot | lone t : Task | assignedTo[t] = r
   
-  // Consistency
-  all t : Task | (some assignedTo[t]) implies tStatus[t] = InProgress
+  // Consistency: If assigned, must be InProgress
+  all t : Task | (some assignedTo[t]) implies taskStatus[t] = InProgress
 }
 
 // ==========================================
@@ -60,13 +59,16 @@ sig State {
 
 // --- Operation 1: Assign Task ---
 pred assignTask[s, sn: State, r: Robot, t: Task] {
-  s.tStatus[t] = Pending
+  // Preconditions
+  s.taskStatus[t] = Pending
   no s.assignedTo.r
   s.batteryLevel[r] > 2
   
+  // Effects
   sn.assignedTo = s.assignedTo + (t -> r)
-  sn.tStatus = s.tStatus ++ (t -> InProgress)
+  sn.taskStatus = s.taskStatus ++ (t -> InProgress)
   
+  // Frame
   sn.agentLoc = s.agentLoc
   sn.pkgLoc = s.pkgLoc
   sn.batteryLevel = s.batteryLevel
@@ -77,12 +79,12 @@ pred robotStep[s, sn: State, r: Robot] {
   let t = s.assignedTo.r | 
     (some t) => (
       // === Active Task Logic ===
+      // Check if we need to pick up the package
       (s.pkgLoc[t.targetPkg] != r) => (
         // Case: Robot does not have the package yet.
-        // CHECK: Is the package actually in a Zone? (Not held by another robot)
+        // Check if the package is actually in a Zone (Not held by another robot)
         (s.pkgLoc[t.targetPkg] in Zone) => (
-            // FIX: Use '& Zone' to cast the type strictly to Zone for the helper function
-            let pkgZone = s.pkgLoc[t.targetPkg] & Zone |
+            let pkgZone = s.pkgLoc[t.targetPkg] |
             (s.agentLoc[r] = pkgZone) 
               => pickPackage[s, sn, r, t.targetPkg] 
               else moveTowards[s, sn, r, pkgZone]
@@ -90,7 +92,6 @@ pred robotStep[s, sn: State, r: Robot] {
         else idle[s, sn] // Package is on another robot; wait.
       )
       else (
-        // Case: Have package, go to destination
         (s.agentLoc[r] = t.destination)
           => completeTask[s, sn, r, t]
           else moveTowards[s, sn, r, t.destination]
@@ -98,6 +99,7 @@ pred robotStep[s, sn: State, r: Robot] {
     )
     else (
       // === Idle Logic ===
+      // Charge if low
       (s.batteryLevel[r] < 5) 
         => moveTowardsCharging[s, sn, r]
         else idle[s, sn]
@@ -110,29 +112,33 @@ pred moveTowards[s, sn: State, r: Robot, target: Location] {
   some z : Zone | {
     z in s.agentLoc[r].connectedTo
     sn.agentLoc = s.agentLoc ++ (r -> z)
-    // Use 'sub' for integer subtraction
-    sn.batteryLevel = s.batteryLevel ++ (r -> sub[s.batteryLevel[r], 1])
+    sn.batteryLevel = s.batteryLevel ++ (r -> minus[s.batteryLevel[r], 1])
     
+    // Frame
     sn.pkgLoc = s.pkgLoc
-    sn.tStatus = s.tStatus
+    sn.taskStatus = s.taskStatus
     sn.assignedTo = s.assignedTo
   }
 }
 
 pred pickPackage[s, sn: State, r: Robot, p: Package] {
+  // Effects
   sn.pkgLoc = s.pkgLoc ++ (p -> r)
   
+  // Frame
   sn.agentLoc = s.agentLoc
   sn.batteryLevel = s.batteryLevel
-  sn.tStatus = s.tStatus
+  sn.taskStatus = s.taskStatus
   sn.assignedTo = s.assignedTo
 }
 
 pred completeTask[s, sn: State, r: Robot, t: Task] {
+  // Effects
   sn.pkgLoc = s.pkgLoc ++ (t.targetPkg -> s.agentLoc[r])
-  sn.tStatus = s.tStatus ++ (t -> Completed)
+  sn.taskStatus = s.taskStatus ++ (t -> Completed)
   sn.assignedTo = s.assignedTo - (t -> r)
   
+  // Frame
   sn.agentLoc = s.agentLoc
   sn.batteryLevel = s.batteryLevel
 }
@@ -143,16 +149,16 @@ pred moveTowardsCharging[s, sn: State, r: Robot] {
     sn.batteryLevel = s.batteryLevel ++ (r -> 10) and
     sn.agentLoc = s.agentLoc and
     sn.pkgLoc = s.pkgLoc and
-    sn.tStatus = s.tStatus and
+    sn.taskStatus = s.taskStatus and
     sn.assignedTo = s.assignedTo
   ) else (
-    // Moving
+    // Moving towards charger
     some z : Zone | {
       z in s.agentLoc[r].connectedTo
       sn.agentLoc = s.agentLoc ++ (r -> z)
-      sn.batteryLevel = s.batteryLevel ++ (r -> sub[s.batteryLevel[r], 1])
+      sn.batteryLevel = s.batteryLevel ++ (r -> minus[s.batteryLevel[r], 1])
       sn.pkgLoc = s.pkgLoc
-      sn.tStatus = s.tStatus
+      sn.taskStatus = s.taskStatus
       sn.assignedTo = s.assignedTo
     }
   )
@@ -166,7 +172,7 @@ pred moveHuman[s, sn: State, h: Human, to: Zone] {
   
   sn.pkgLoc = s.pkgLoc
   sn.batteryLevel = s.batteryLevel
-  sn.tStatus = s.tStatus
+  sn.taskStatus = s.taskStatus
   sn.assignedTo = s.assignedTo
   all a : Agent - h | sn.agentLoc[a] = s.agentLoc[a]
 }
@@ -182,7 +188,7 @@ pred idle[s, sn: State] {
 fact Init {
   all p : Package | first.pkgLoc[p] in ShelfZone
   all r : Robot | first.batteryLevel[r] = 10
-  first.tStatus = Task -> Pending
+  first.taskStatus = Task -> Pending
   no first.assignedTo
 }
 
@@ -206,15 +212,15 @@ fact GraphTopology {
 
 pred fulfillOrder {
   some t : Task |
-    first.tStatus[t] = Pending and
-    last.tStatus[t] = Completed
+    first.taskStatus[t] = Pending and
+    last.taskStatus[t] = Completed
 }
 
 run fulfillOrder for 8 but 5 int, 3 Zone, 1 Robot, 1 Package, 1 Task, 1 Human
 
 assert NoWorkOnCompletedTasks {
   all s : State, t : Task, r : Robot |
-    s.tStatus[t] = Completed implies r not in s.assignedTo[t]
+    s.taskStatus[t] = Completed implies r not in s.assignedTo[t]
 }
 
-check NoWorkOnCompletedTasks for 5 but 5 int
+check NoWorkOnCompletedTasks for 10 but 5 int
