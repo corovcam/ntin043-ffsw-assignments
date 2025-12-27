@@ -1,0 +1,136 @@
+@startuml
+skinparam classAttributeIconSize 0
+skinparam linetype ortho
+skinparam nodesep 60
+skinparam ranksep 60
+skinparam packageBorderColor LightGrey
+skinparam packageFontColor DimGrey
+
+package "Zoo Assets" {
+    class Exhibit {
+        +name: String
+        +type: ExhibitType
+        +maxCapacity: Integer
+        +isOpen: Boolean
+    }
+
+    abstract class Animal {
+        +id: Integer
+        +name: String
+        +species: String
+        +dateOfBirth: Date
+        +dietRequirements: String
+    }
+
+    class Mammal extends Animal {
+        +isNocturnal: Boolean
+    }
+
+    class Reptile extends Animal {
+        +isVenomous: Boolean
+    }
+
+    class FeedingLog {
+        +timestamp: DateTime
+        +amountKg: Real
+    }
+}
+
+package "Services" {
+    class Visitor {
+        +ticketID: Integer
+        +entryTime: DateTime
+    }
+
+    class Ticket {
+        +price: Real
+        +validityTime: DateTime
+        +accessLevel: String
+    }
+
+    class Show {
+        +title: String
+        +schedule: DateTime
+        +durationMinutes: Integer
+    }
+
+    abstract class Facility {
+        +name: String
+        +openHours: String
+    }
+
+    class Restaurant extends Facility {
+        +cuisineType: String
+        +seats: Integer
+    }
+
+    class ServiceKiosk extends Facility {
+        +serviceType: String
+    }
+}
+
+package "Management & Logistics" {
+    abstract class Personnel {
+        +id: Integer
+        +name: String
+    }
+
+    class Caretaker extends Personnel {
+        +rank: String
+    }
+
+    class Guide extends Personnel {
+        +languages: List<String>
+    }
+
+    class ServiceStaff extends Personnel {
+        +role: String
+    }
+
+    class InventoryItem {
+        +sku: String
+        +name: String
+        +quantity: Real
+        +category: ItemCategory
+    }
+
+    class SupplyOrder {
+        +orderID: Integer
+        +createdDate: Date
+        +status: OrderStatus
+    }
+
+    class Invoice {
+        +invoiceNumber: String
+        +totalAmount: Real
+        +isPaid: Boolean
+    }
+}
+
+' Relationships
+
+' Zoo Structure
+Exhibit "1" o-- "0..*" Animal : houses >
+Exhibit "1" *-- "0..*" Show : hosts >
+
+' Personnel Assignments
+Caretaker "1..*" -- "1..*" Exhibit : maintains >
+Guide "1" -- "0..*" Show : presents >
+ServiceStaff "1..*" -- "1..*" Facility : operates >
+
+' Feeding Logic
+Caretaker "1" -- "0..*" FeedingLog : performs >
+Animal "1" -- "0..*" FeedingLog : receives >
+FeedingLog "0..*" -- "1" InventoryItem : consumes >
+
+' Logistics Flow
+SupplyOrder "1" *-- "1..*" InventoryItem : restocks >
+SupplyOrder "1" -- "1" Invoice : generates >
+Facility "0..*" -- "0..*" InventoryItem : sells/uses >
+
+' Visitor Interaction
+Visitor "1" -- "1" Ticket : holds >
+Visitor "0..*" -- "0..*" Show : watches >
+Visitor "0..*" -- "0..*" Facility : uses >
+
+@enduml

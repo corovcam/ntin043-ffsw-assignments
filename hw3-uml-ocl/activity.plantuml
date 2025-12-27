@@ -1,0 +1,42 @@
+@startuml
+skinparam linetype ortho
+
+partition "Personnel: Caretaker" {
+    start
+    :Identify Animal in assigned Exhibit;
+    :Read **Animal.dietRequirements**;
+}
+
+partition "Management & Logistics System" {
+    :Lookup corresponding **InventoryItem**;
+    
+    if (Is **InventoryItem.quantity** > required amount?) then (yes)
+        :Allocate Food Stock;
+        :Modify **InventoryItem.quantity**;
+    else (no)
+        :Alert: Insufficient Stock;
+        :Generate **SupplyOrder** for Item;
+        detach
+    endif
+}
+
+partition "Personnel: Caretaker" {
+    :Retrieve Food;
+    :Feed **Animal**;
+}
+
+partition "Zoo Assets: Records" {
+    :Create **FeedingLog** instance;
+    note right
+        Links:
+        - Caretaker
+        - Animal
+        - InventoryItem
+        Sets:
+        - timestamp
+        - amountKg
+    end note
+}
+
+stop
+@enduml

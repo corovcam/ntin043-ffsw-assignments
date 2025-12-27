@@ -1,0 +1,27 @@
+topic: models in UML and OCL
+
+domain: management of public Zoo (like in Prague)
+	- important entities to consider: exhibits (galleries, houses), animals (various species), personnel (caretakers, guides), feeding (various types of food, amount), supplies, orders and invoices, visitors, special shows, restaurants and other services
+
+task 1: create models for the specific domain
+	- required: create an UML class diagram that captures relevant entities and relationships between them
+		- define some binary and ternary relations between classes (with reasonable multiplicities)
+	- required: create at least one UML diagram of some other type (preferably the sequence or activity diagram)
+	- define some OCL constraints (derivation rules, invariants, pre-conditions and post-conditions)
+
+task 2: document your solution
+	- explain key design decisions (in plain text)
+
+task 3: discuss how you would validate the UML diagrams in practice
+
+task 4: evaluate your solution (model) according to the following criteria
+	- level of abstraction (in the sense "what details you ignored")
+	- level of approximation (over-, under-) in the sense "over-specification/over-constraining (specification is too restrictive) versus under-specification/under-constraining (model is too permissive)"
+	- ambiguity versus precision
+	- completeness (all scenarios)
+
+task 5: tell me your opinion about the modeling language, tools, and the whole approach (methodology) based on your personal experience
+	- specifically, do you think it really makes sense to create proper UML diagrams with all the features in practice (and not sticking just to simpler informal diagrams)
+	- possible usage scenarios to consider: modeling the design of a complex system, capturing and validating requirements (maybe for consistency), precise documentation
+
+deadline: 11.1.2026
