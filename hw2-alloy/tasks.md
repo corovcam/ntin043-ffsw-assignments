@@ -36,7 +36,7 @@ Everything is discrete:
 - `agentLoc : Agent -> one Zone`
 - `pkgLoc : Package -> one (Zone + Robot)`
 
-This makes movement and reachability constraints easy to express in a graph. The invariant `GraphTopology` ensures the warehouse is fully connected and undirected.
+The fact `GraphTopology` ensures the warehouse is fully connected and undirected.
 
 #### 2) Package location can be a zone *or* a robot
 
@@ -58,9 +58,7 @@ Tasks have three statuses (`Pending`, `InProgress`, `Completed`).
 
 #### 4) Dynamic semantics via explicit transitions + frame conditions
 
-Each operation is a predicate `pred op[s, sn: State, ...]` describing a relation between “current” and “next” state.
-
-Important patterns used:
+Each operation is a predicate `pred op[s, sn: State, ...]` describing a function between current and next state.
 
 - `++` is used to update one mapping entry (e.g., update battery for one robot).
 - `+` and `-` update relations/sets for assignments.
@@ -82,7 +80,7 @@ Movement itself is **nondeterministic**: `moveTowards` chooses any connected nei
 
 Robots deliver to the docks, but humans (or dock stations) do the final packing/scanning/handover.
 
-### How to run / check
+### How to run
 
 Open `warehouse.als` in Alloy Analyzer and execute:
 
@@ -127,4 +125,4 @@ Covered: task assignment, robot pickup/delivery, charging, and human dock proces
 
 ## Task 4 – Opinion
 
-Compared to Maude, I liked Alloy much more because it felt easier to use and iterate on: writing constraints is fairly direct, and the Alloy Analyzer workflow (instances, graph visualizations, and counterexample search) is quite intuitive, so you quickly get feedback on whether your idea makes sense. I also appreciated the general tooling experience, including being able to work comfortably with an extension in VS Code and then validate behavior in the Analyzer. The main downside I ran into is debugging “nothing found” situations: when the solver cannot find an instance (or cannot find a counterexample) within a limited scope, it is not always clear whether the model is truly correct/consistent or just over-constrained in that small search space, and conversely a model can look fine in small scopes but still break in larger ones, so you need discipline in varying scopes and not over-trusting bounded results.
+Compared to Maude, I liked Alloy much more because it felt easier to use and iterate on: writing constraints is quite straightforward, and the Alloy Analyzer workflow (instances, graph visualizations, and counterexample search) is intuitive, so you quickly get feedback on whether your idea makes sense. I also appreciated the general tooling experience, including being able to work comfortably with an extension in VS Code and then validate behavior in the Analyzer. The main downside I ran into is debugging “nothing found” situations: when the solver cannot find an instance (or cannot find a counterexample) within a limited scope, it is not always clear whether the model is truly correct/consistent or just over-constrained in that small search space, and on the contrary a model can look fine in small scopes but still break in larger ones.
